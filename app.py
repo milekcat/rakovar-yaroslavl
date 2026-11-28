@@ -1392,9 +1392,11 @@ def admin_settings():
 def admin_settings_update():
     require_csrf(); data=json_body()
     allowed={"hero_title":140,"hero_text":600,"hero_cta":40,"promo_title":140,"promo_text":300,"footer_notice":180,
-             "contact_address":180,"contact_phone":40,"contact_hours":120}
+             "contact_address":180,"contact_phone":40,"contact_hours":120,"site_background":39}
     if not data or any(k not in allowed or not isinstance(v,str) or len(v)>allowed[k] for k,v in data.items()): abort(400)
+    if "site_background" in data and data["site_background"] and not re.fullmatch(r"/media/[a-f0-9]{32}", data["site_background"]): abort(400)
     with connect_db() as c:
+        if data.get("site_background") and not c.execute("SELECT id FROM shop_media WHERE id=?", (data["site_background"][7:],)).fetchone(): abort(400)
         for key,value in data.items():
             c.execute("INSERT INTO site_settings(setting_key,setting_value,updated_at) VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at",(key,value.strip(),NOW()))
         audit(c,"update","site_settings","global",data)
