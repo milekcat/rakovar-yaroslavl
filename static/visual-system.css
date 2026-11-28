@@ -1,0 +1,17 @@
+/* Storefront-only visual layer; preserve native scrolling and interactive controls. */
+body.rakovar-visual{--bg:#17110f;--panel:#261c17;--panel2:#30231c;--muted:#d0c1af;background:#17110f;isolation:isolate}
+.rakovar-visual .site-scene{position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 85% 0%,#613827 0,transparent 55%),linear-gradient(155deg,#201511,#100e0d);overflow:hidden}
+.rakovar-visual .site-scene img{width:100%;height:100%;object-fit:cover;object-position:center;display:block}
+.rakovar-visual .site-scene::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(18,13,11,.66),rgba(18,13,11,.82))}
+.rakovar-visual main,.rakovar-visual .hero,.rakovar-visual .studio-section,.rakovar-visual .set-builder,.rakovar-visual .trust-strip{background:transparent}
+.rakovar-visual .trust-strip,.rakovar-visual .studio-section{border-block:1px solid #d9b46a33}
+.rakovar-visual .site-header,.rakovar-visual .main-nav.open{background:#1b1512f5}
+.rakovar-visual .product-card,.rakovar-visual .live-config,.rakovar-visual .studio-summary{background:#241b16;border-color:#d9b46a40}
+.rakovar-visual :focus-visible{outline:2px solid #f0d69a;outline-offset:4px}
+@media(prefers-reduced-motion:no-preference){
+ .rakovar-visual .btn,.rakovar-visual .category-tile,.rakovar-visual .product-card{transition:transform .22s cubic-bezier(.2,.75,.25,1),border-color .22s,box-shadow .22s}
+ .rakovar-visual .visual-enter{animation:rakovar-enter .55s cubic-bezier(.2,.75,.25,1) both}
+ @keyframes rakovar-enter{from{opacity:.78;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.rakovar-visual .btn:hover{transform:translateY(-2px)}.rakovar-visual .category-tile:hover,.rakovar-visual .product-card:hover{transform:translateY(-3px)}}
+@media(prefers-reduced-motion:reduce){html:has(.rakovar-visual){scroll-behavior:auto!important}.rakovar-visual *, .rakovar-visual *::before,.rakovar-visual *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
