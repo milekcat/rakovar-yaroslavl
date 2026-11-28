@@ -7,8 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='brand-refresh.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='wheel.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='meeting.css') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='shop.css') }}"></head>
-<body data-demo="{{ 'true' if demo_mode else 'false' }}" data-max-bot-username="{{ max_bot_username }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='shop.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='visual-system.css') }}"></head>
+<body class="rakovar-visual" data-demo="{{ 'true' if demo_mode else 'false' }}" data-max-bot-username="{{ max_bot_username }}">
+  <div class="site-scene" aria-hidden="true">{% if site_settings.get('site_background','').startswith('/media/') %}<img src="{{ site_settings.get('site_background') }}" alt="" fetchpriority="low">{% endif %}</div>
   <div class="service-strip"><span>{{ site_settings.get('contact_address','Комсомольская, 14, Ярославль') }}</span><a href="tel:{{ site_settings.get('contact_phone','')|replace(' ','')|replace('(','')|replace(')','')|replace('-','') }}">{{ site_settings.get('contact_phone','') }}</a><span>Ежедневно 10:00–21:00</span></div>
   <header class="site-header">
     <a class="brand" href="#top" aria-label="РАКОВАРЪ — главная"><img class="brand-logo" src="{{ url_for('static', filename='images/menu/menu-c07998b1a9b2.png') }}" alt="Эмблема РАКОВАРЪ"><span><b>РАКОВАРЪ</b><small>морские и речные деликатесы</small></span></a>
@@ -72,4 +73,4 @@
   <script src="{{ url_for('static', filename='studio.js') }}" defer></script>
   <script src="{{ url_for('static', filename='wheel.js') }}" defer></script>
   <script src="{{ url_for('static', filename='storefront.js') }}" defer></script>
-</body></html>
+<script src="{{ url_for('static', filename='visual-system.js') }}" defer></script></body></html>
