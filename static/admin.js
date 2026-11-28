@@ -57,7 +57,7 @@
     if(request!==ordersRequest)return;
     $('#ordersTable').innerHTML=rows.length?rows.map(order=>{
       const options=[order.status,...(transitions[order.status]||[])];
-      return `<tr><td><b>${esc(order.id)}</b><br><small class="store-order-contact">${order.customer?`${esc(order.customer.name)}<br>${esc(order.customer.phone)}<br>${order.delivery_mode==='pickup'?'Самовывоз':esc(order.customer.address)}<br>${esc(order.customer.comment||'')}`:'Архивная пробная заявка / контакты скрыты'}</small></td><td>${esc(order.created_at)}</td><td>${JSON.parse(order.items_json).map(item=>`${esc(item.title)} × ${Number(item.quantity)}`).join('<br>')}</td><td>${money(order.total_rub)}</td><td>${can('orders.write')?`<select aria-label="Статус заказа ${esc(order.id)}" data-order-status="${esc(order.id)}">${options.map(value=>`<option value="${esc(value)}">${esc(statusLabels[value]||value)}</option>`).join('')}</select>`:esc(statusLabels[order.status]||order.status)}</td><td><div class="mini-actions">${can('orders.write')?`<button type="button" data-save-order="${esc(order.id)}">Сохранить</button>`:''}<button type="button" data-order-history="${esc(order.id)}">История</button></div></td></tr>`;
+      return `<tr><td><b>${esc(order.id)}</b><br><small class="store-order-contact">${order.customer?`${esc(order.customer.name)}<br>${esc(order.customer.phone)}<br>${order.delivery_mode==='pickup'?'Самовывоз':esc(order.customer.address)}<br>${esc(order.customer.comment||'')}`:'Архивная пробная заявка / контакты скрыты'}</small></td><td>${esc(order.created_at)}</td><td>${JSON.parse(order.items_json).map(item=>`${esc(item.title)} × ${Number(item.quantity)}`).join('<br>')}</td><td>${money(order.total_rub)}</td><td>${can('orders.write')?`<select aria-label="Статус заказа ${esc(order.id)}" data-order-status="${esc(order.id)}">${options.map(value=>`<option value="${esc(value)}">${esc(statusLabels[value]||value)}</option>`).join('')}</select>`:esc(statusLabels[order.status]||order.status)}</td><td><div class="mini-actions">${can('orders.write')?`<button type="button" data-save-order="${esc(order.id)}">Сохранить</button>`:''}<button type="button" data-order-history="${esc(order.id)}">История</button>${can('orders.write')&&!order.is_demo&&['received','confirmed'].includes(order.status)&&JSON.parse(order.items_json).some(i=>!i.gift&&['кг','kg','килограмм'].includes(String(i.unit).trim().toLowerCase()))?`<button type="button" data-weight-preview="${esc(order.id)}">Уточнить вес</button>`:''}</div></td></tr>`;
     }).join(''):'<tr><td colspan="6">Заказов пока нет.</td></tr>';
     $$('[data-save-order]').forEach(button=>button.addEventListener('click',async()=>{
       if(orderSaving||ordersLoading)return;
@@ -72,6 +72,19 @@
       finally{orderSaving=false;syncOrderControls();}
     }));
     $$('[data-order-history]').forEach(button=>button.addEventListener('click',()=>showOrderHistory(button.dataset.orderHistory)));
+    $('[data-weight-preview]').forEach(button=>button.onclick=()=>{
+      const order=rows.find(o=>o.id===button.dataset.weightPreview);
+      const items=JSON.parse(order.items_json).filter(i=>!i.gift&&['кг','kg','килограмм'].includes(String(i.unit).trim().toLowerCase()));
+      const dialog=$('#orderHistoryDialog'),body=$('#orderHistoryBody');
+      $('#orderHistoryTitle').textContent='Предварительный пересчёт '+order.id;
+      body.replaceChildren();
+      const form=document.createElement('form'),note=document.createElement('p'),output=document.createElement('p'),submit=document.createElement('button');
+      note.textContent='Расчёт не изменяет заказ, остатки, скидки или оплату.';form.append(note);
+      const inputs=[];
+      for(const item of items){const label=document.createElement('label'),input=document.createElement('input');label.textContent=item.title+' — вес, г';input.type='number';input.min='1';input.max='50000';input.step='1';input.required=true;input.value=String(item.quantity_milli??Math.round(item.quantity*1000));label.append(input);form.append(label);inputs.push([item.id,input]);}
+      submit.type='submit';submit.textContent='Рассчитать';output.setAttribute('role','status');form.append(submit,output);body.append(form);dialog.showModal();
+      form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;output.textContent='Расчёт…';try{const result=await api('/api/admin/store/orders/'+encodeURIComponent(order.id)+'/weight-preview',{method:'POST',body:JSON.stringify({quantities_milli:Object.fromEntries(inputs.map(([id,input])=>[id,Number(input.value)]))})});output.textContent='Товары до скидок и доставки: '+money(result.subtotal_rub)+' (ранее '+money(result.original_subtotal_rub)+'). Заказ не изменён.';}catch(error){output.textContent=error.message;}finally{submit.disabled=false;}};
+    });
     applyViewRights();
     }finally{if(request===ordersRequest){ordersLoading=false;syncOrderControls();}}
   }
