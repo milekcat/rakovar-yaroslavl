@@ -529,6 +529,24 @@ class Store:
             return jsonify(status='saved')
         route('/api/admin/store/customers/<guest_id>','store_customer_update',update_customer,('PATCH',),permission='customers.write')
 
+        def preview_weight_revision(order_id):
+            from order_revision import revise_items, RevisionError
+            data=request.get_json()
+            with self.db() as c:
+                order=c.execute("SELECT o.* FROM orders o JOIN shop_order_details d ON d.order_id=o.id WHERE o.id=? AND o.is_demo=0",(order_id,)).fetchone()
+                if not order:abort(404)
+                if order['status'] not in ('received','confirmed'):abort(409,description='order_not_revisable')
+                try:
+                    result=revise_items(json.loads(order['items_json']),data.get('quantities_milli'))
+                except RevisionError as exc:
+                    abort(400,description=str(exc))
+                for pid,delta in result['stock_delta_milli'].items():
+                    row=c.execute('SELECT quantity_milli FROM shop_inventory WHERE product_id=?',(pid,)).fetchone()
+                    if not row or (delta>0 and row['quantity_milli']<delta):abort(409,description='insufficient_stock')
+                return jsonify(order_id=order_id,original_subtotal_rub=order['subtotal_rub'],
+                               preview_only=True,**result)
+        route('/api/admin/store/orders/<order_id>/weight-preview','store_weight_preview',preview_weight_revision,('POST',),permission='orders.write')
+
         def admin_orders():
             with self.db() as c:return jsonify(self.private_orders(c,staff=True))
         route('/api/admin/store/orders','store_admin_orders',admin_orders,permission='orders.read')
