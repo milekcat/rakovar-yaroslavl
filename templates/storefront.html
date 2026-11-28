@@ -13,7 +13,7 @@
   <div class="service-strip"><span>{{ site_settings.get('contact_address','Комсомольская, 14, Ярославль') }}</span><a href="tel:{{ site_settings.get('contact_phone','')|replace(' ','')|replace('(','')|replace(')','')|replace('-','') }}">{{ site_settings.get('contact_phone','') }}</a><span>Ежедневно 10:00–21:00</span></div>
   <header class="site-header">
     <a class="brand" href="#top" aria-label="РАКОВАРЪ — главная"><img class="brand-logo" src="{{ url_for('static', filename='images/menu/menu-c07998b1a9b2.png') }}" alt="Эмблема РАКОВАРЪ"><span><b>РАКОВАРЪ</b><small>морские и речные деликатесы</small></span></a>
-    <nav class="main-nav" aria-label="Главная навигация"><a href="#catalog">Меню</a><a href="#liveCrayfish">Живые раки</a><a href="#sets">Собрать сет</a><a href="#club">Клуб и призы</a><a href="#contests">Конкурсы</a><a href="#about">О РАКОВАРЪ</a></nav>
+    <nav class="main-nav" aria-label="Главная навигация"><a href="#catalog">Меню</a><a href="#liveCrayfish">Живые раки</a><a href="#sets">Собрать сет</a><a href="#club">Клуб и призы</a><a href="#contests">Конкурсы</a><a href="{{ url_for('static', filename='game-hub.html') }}">Игры</a><a href="#about">О РАКОВАРЪ</a></nav>
     <div class="header-actions"><a class="customer-account-link" href="/account">Мой кабинет ♡</a><button class="btn btn-primary cart-open" id="cartOpen" aria-haspopup="dialog">Корзина <span id="cartCount">0</span></button><button class="mobile-menu" id="mobileMenu" aria-label="Открыть меню" aria-expanded="false">☰</button></div>
   </header>
   <main id="top">
