@@ -1,0 +1,37 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex"><title>Рабочая почта · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='mail-center.css') }}">
+<script src="{{ url_for('static',filename='mail-center.js') }}" defer></script></head>
+<body data-send="{{ '1' if send_enabled else '0' }}" data-write="{{ '1' if writable else '0' }}">
+<header class="bays-header"><a href="/admin">← В управление</a><span>Раковаръ</span></header>
+<main class="mail-wrap"><h1>Рабочая почта</h1>
+{% if management %}<p><a href="{{ management }}" rel="noopener noreferrer">Управление почтовым сервером</a></p>{% endif %}
+{% if boxes %}
+<div class="mail-toolbar">
+<label>Ящик<select id="mailbox">{% for key,b in boxes.items() %}<option value="{{ key }}">{{ b.label }} · {{ b.address }}</option>{% endfor %}</select></label>
+{% if writable %}<button class="primary" id="compose" type="button">Написать письмо</button>{% endif %}
+</div>
+<div class="mail-workspace">
+<section class="bays-card mail-index" aria-label="Папки и письма">
+<div class="mail-filters"><label>Папка<select id="folder">{% for key,title in folders.items() %}<option value="{{ key }}">{{ title }}</option>{% endfor %}<option value="local">Черновики ERP и журнал</option></select></label>
+<form id="mailSearch" class="action-row"><label>Поиск по теме и адресам<input type="search" id="searchText" maxlength="160"></label><button>Найти</button></form>
+<label class="read-filter"><input type="checkbox" id="unread"> Только непрочитанные</label><button id="refreshMail">Обновить</button></div>
+<p id="listState" role="status"></p><ol id="messageList"></ol><button id="moreMail" type="button" hidden>Более ранние письма</button>
+</section>
+<section class="bays-card mail-content" id="mailContent" aria-label="Просмотр письма">
+<div id="emptyMail"><h2>Выберите письмо</h2><p class="notice">Поиск охватывает последние 200 писем в выбранной папке.</p></div>
+<article id="mailReader" hidden><h2 id="mailSubject"></h2><dl id="mailEnvelope"></dl><div class="action-row" id="mailActions"></div>
+<pre id="mailText"></pre><ul id="mailAttachments"></ul></article>
+{% if writable %}<form id="mailDraft" class="form-grid" hidden>
+<h2 id="draftTitle">Черновик</h2>
+<label>Кому<input type="email" name="to" maxlength="254" autocomplete="off"></label>
+<label>Тема<input name="subject" maxlength="180"></label>
+<label>Текст<textarea name="text" rows="10" maxlength="120000"></textarea></label>
+<label>Вложения до 1,4 МБ вместе<input type="file" name="files" multiple></label><ul id="draftFiles"></ul>
+<div class="action-row"><button type="submit">Сохранить черновик</button>{% if send_enabled %}<button type="button" class="primary" id="sendMail">Отправить</button>{% endif %}</div>
+</form>{% endif %}
+</section>
+</div>
+{% else %}<section class="bays-card"><p>{{ 'Проверьте настройки почтового подключения.' if error else 'Для вашей роли пока нет подключённых почтовых ящиков.' }}</p></section>{% endif %}
+<p id="mailFeedback" role="status" aria-live="polite" class="action-status"></p></main></body></html>

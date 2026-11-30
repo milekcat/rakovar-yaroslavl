@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  {% if view!='catalog' %}<meta name="robots" content="noindex">{% endif %}
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>{{ {'catalog':'Подарочные сертификаты','wallet':'Подарочный баланс','purchase':'Покупка сертификата','admin':'Сертификаты · Управление'}[view] }} · Раковаръ</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='gift-certificates.css') }}">
+  <script src="{{ url_for('static',filename='gift-certificates.js') }}" defer></script>
+</head>
+<body>
+<header class="bays-header gift-nav">
+  {% if view=='admin' %}<a href="/admin">← Управление</a>{% else %}<a href="/">Раковаръ</a>{% endif %}
+  <a href="/certificates">Сертификаты</a>
+  {% if view!='admin' %}<a href="/account/balance">Баланс и активация</a>{% endif %}
+</header>
+<main class="bays-wrap gift-wrap">
+{% if view=='catalog' %}
+  <h1>Подарочные сертификаты</h1>
+  <p class="notice">Выберите сумму для подарка. Получатель зачислит её на свой баланс и сможет использовать частями.</p>
+  <div class="gift-nominals">
+    {% for rub in nominals %}
+    <a class="bays-card gift-option" href="#gift-form" data-gift-rub="{{ rub }}"><span>Раковаръ</span><strong>{{ money(rub*100) }}</strong><small>Выбрать</small></a>
+    {% endfor %}
+  </div>
+  <section class="bays-card" id="gift-form">
+    <h2>Оформить сертификат</h2>
+    {% if signed_in %}
+    <form class="form-grid" data-gift-endpoint="/api/certificates/purchase">
+      <label>Номинал <select name="amount_rub">{% for rub in nominals %}<option value="{{ rub }}" {{ 'selected' if rub==3000 else '' }}>{{ money(rub*100) }}</option>{% endfor %}</select></label>
+      <label>Имя получателя <input name="recipient" maxlength="100" autocomplete="off"></label>
+      <label>Поздравление <textarea name="greeting" maxlength="400" rows="3"></textarea></label>
+      <p>Оплатите заявку в магазине. Код появится в кабинете после подтверждения оплаты сотрудником.</p>
+      <button class="primary" type="submit">Оформить заявку</button>
+      <p role="status" data-gift-status></p>
+    </form>
+    {% else %}<p>Войдите в личный кабинет, чтобы оформить заявку и получить код.</p><p><a href="/account">Войти в кабинет</a></p>{% endif %}
+  </section>
+{% elif view=='wallet' %}
+  <h1>Подарочный баланс</h1>
+  {% if signed_in %}
+  <section class="bays-card">
+    <h2>Доступно {{ money(balance) }}</h2>
+    <p>Подарочный баланс можно применить в карточке заказа после согласования суммы.</p>
+    <form class="form-grid" data-gift-endpoint="/api/certificates/activate">
+      <label>Код сертификата <input name="code" placeholder="RK-…" maxlength="51" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+      <button class="primary" type="submit">Активировать</button><p role="status" data-gift-status></p>
+    </form>
+  </section>
+  <section class="bays-card"><h2>Мои покупки</h2>
+    <ul class="invoice-lines">{% for row in purchases %}<li><a href="/certificates/purchase/{{ row.id }}">{{ row.id }} · {{ money(row.amount_minor) }}</a><span>{{ {'pending':'Ожидает оплаты','issued':'Выдан','cancelled':'Закрыт'}[row.state] }}</span></li>
+    {% else %}<li>Покупок сертификатов пока нет.</li>{% endfor %}</ul>
+  </section>
+  <section class="bays-card"><h2>Движения баланса</h2>
+    <ul class="invoice-lines">{% for entry in entries %}<li><span>{{ entry.reason }}{% if entry.order_id %} · <a href="/account/orders/{{ entry.order_id }}">{{ entry.order_id }}</a>{% endif %}</span><strong>{{ money(entry.delta_minor) }}</strong></li>
+    {% else %}<li>Пока движений нет.</li>{% endfor %}</ul>
+  </section>
+  {% else %}<p><a href="/account">Войдите в кабинет</a>, чтобы активировать код и посмотреть историю.</p>{% endif %}
+{% elif view=='purchase' %}
+  <h1>{{ 'Подарок готов' if code else 'Заявка на сертификат' }}</h1>
+  <section class="bays-card {{ 'gift-print' if code }}" aria-label="Карточка сертификата">
+    <p>{{ purchase.id }}</p><h2>{{ money(purchase.amount_minor) }}</h2>
+    {% if code %}
+    {% if personal.recipient %}<p>Для {{ personal.recipient }}</p>{% endif %}
+    {% if personal.greeting %}<p class="gift-greeting">{{ personal.greeting }}</p>{% endif %}
+    <p><code id="gift-code">{{ code }}</code></p>
+    <p>Передайте код получателю. Активировать его можно в личном кабинете Раковаръ.</p>
+    <div class="action-row gift-actions">
+      <button type="button" id="gift-copy">Скопировать код</button>
+      <button type="button" id="gift-print">Распечатать или сохранить PDF</button>
+    </div>
+    {% else %}<p>Назовите номер заявки сотруднику магазина. После подтверждения оплаты здесь появится подарочный код.</p>{% endif %}
+  </section>
+{% else %}
+  <h1>Покупки сертификатов</h1>
+  <p class="notice">Подтверждайте выдачу по документу о получении средств. Сумма должна совпасть с номиналом заявки.</p>
+  {% for row in purchases %}
+  <section class="bays-card"><h2>{{ row.id }} · {{ money(row.amount_minor) }}</h2>
+  {% if row.state=='pending' %}
+    <form class="form-grid" data-gift-endpoint="/api/admin/certificates/{{ row.id }}/issue" data-amount-minor="{{ row.amount_minor }}">
+      <label>Способ расчёта <select name="method"><option value="cash">Наличные</option><option value="terminal">Терминал</option><option value="transfer">Перевод</option></select></label>
+      <label>Номер платёжного документа <input name="reference" minlength="4" maxlength="120" required></label>
+      <label class="check"><input name="confirmed" type="checkbox" required> Средства получены в полной сумме</label>
+      <button class="primary" type="submit">Подтвердить и выпустить код</button><p role="status" data-gift-status></p>
+    </form>
+  {% else %}<p>{{ 'Сертификат выпущен' if row.state=='issued' else 'Заявка закрыта' }}</p>{% endif %}
+  </section>
+  {% else %}<p>Заявок пока нет.</p>{% endfor %}
+{% endif %}
+</main></body></html>

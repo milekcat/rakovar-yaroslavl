@@ -1,0 +1,75 @@
+<!doctype html><html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex">
+<title>Заказ {{ order.id }} · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}">
+<script src="{{ url_for('static',filename='order-desk.js') }}" defer></script></head>
+<body data-desk="{{ '/api/admin/store/orders/' if staff else '/api/store/orders/' }}{{ order.id }}">
+<header class="bays-header"><a href="{{ '/admin' if staff else '/account' }}">← {{ 'К заказам' if staff else 'В кабинет' }}</a><a href="/">Раковаръ</a></header>
+<main class="bays-wrap">
+<h1>Заказ {{ order.id }}</h1><p class="tag">{{ label }}</p>
+{% set calc=revisions[0] if revisions else none %}
+<section class="bays-card" aria-labelledby="composition"><h2 id="composition">Состав и сумма</h2>
+<ul class="invoice-lines">{% for item in items %}<li><span>{{ item.title }}</span><span>{{ '%g'|format(item.quantity) }} {{ item.unit }} × {{ item.unit_price }} ₽</span></li>{% endfor %}</ul>
+{% if calc %}
+<p class="invoice-total">{{ 'Согласованный итог' if bill else 'После взвешивания' if calc.revision else 'Предварительный итог' }} <strong>{{ '%d,%02d'|format(calc.total_minor//100,calc.total_minor%100) }} ₽</strong></p>
+{% else %}<p class="invoice-total">Итого <strong>{{ order.total_rub }} ₽</strong></p>{% endif %}
+{% if calc and order.status in ('awaiting_weight','awaiting_customer_confirmation') %}
+{% if staff and can_chat %}
+<form class="form-grid" data-action="revise" data-revision="{{ calc.revision }}">
+{% for item in weight_items %}
+<label>{{ item.title }}, граммы<input type="number" name="{{ item.id }}" value="{{ item.quantity_milli }}" data-weight required min="1" max="50000" step="1" inputmode="numeric"></label>{% endfor %}
+<label>Комментарий к расчёту<input name="reason" required maxlength="500" minlength="3"></label>
+<div class="action-row"><button type="button" data-preview>Проверить сумму</button><button class="primary">Отправить покупателю</button></div>
+</form>
+{% elif not staff and order.status=='awaiting_customer_confirmation' %}
+<form data-action="accept" data-revision="{{ calc.revision }}"><button class="primary">Согласовать вес и итоговую сумму</button></form>
+{% elif not staff %}<p>Мы свяжемся с вами после взвешивания.</p>{% endif %}
+{% endif %}
+{% if revisions %}
+<details><summary>История расчётов</summary><ol>{% for r in revisions %}<li>№{{ r.revision }} · {{ '%d,%02d'|format(r.total_minor//100,r.total_minor%100) }} ₽ · {{ r.reason }}</li>{% endfor %}</ol></details>{% endif %}
+</section>
+{% if delivery %}<section class="bays-card"><h2>Доставка</h2><p>{{ {'assigned':'Курьер назначен','accepted':'Курьер принял доставку','en_route':'Курьер в пути','arrived':'Курьер прибыл','delivered':'Вручено','closed':'Доставка закрыта'}[delivery.status] }}</p>
+{% if delivery.code %}<p>Код вручения <strong>{{ delivery.code }}</strong>. Назовите его курьеру после получения заказа.</p>{% endif %}</section>{% endif %}
+{% if bill %}
+<section class="bays-card"><h2>Оплата и документы</h2>
+{% if gift_paid %}<p>Подарочным балансом · {{ '%d,%02d'|format(gift_paid//100,gift_paid%100) }} ₽</p>{% endif %}
+{% for payment in payments %}{% if payment.method=='gift_balance' %}
+<p>{{ 'Оплачено подарочным балансом' if payment.kind=='receipt' else 'Сумма возвращена на подарочный баланс' }}.</p>
+{% else %}<p>{{ 'Поступление подтверждено' if payment.kind=='receipt' else 'Возврат подтверждён' }} · {{ '%d,%02d'|format(payment.amount_minor//100,payment.amount_minor%100) }} ₽</p>{% endif %}
+{% else %}{% set due=bill.total_minor-gift_paid %}<p>Осталось оплатить · {{ '%d,%02d'|format(due//100,due%100) }} ₽</p>{% endfor %}
+{% if gift_max %}
+<form class="form-grid" data-action="gift" data-revision="{{ bill.revision }}">
+  <label>Сумма с подарочного баланса <input name="amount_rub" type="number" min="0.01" step="0.01" max="{{ '%.2f'|format(gift_max/100) }}" value="{{ '%.2f'|format(gift_max/100) }}" inputmode="decimal" required></label>
+  <label class="check"><input name="confirmed" type="checkbox" required> Подтверждаю списание подарочного баланса</label>
+  <button type="submit" class="primary">Применить подарочный баланс</button>
+</form>
+{% endif %}
+{% if sandbox and not staff and order.status in ('received','confirmed') %}
+<div class="action-row"><button type="button" data-online="start" class="primary">Открыть тестовую оплату</button><button type="button" data-online="verify">Проверить статус оплаты</button></div>
+{% endif %}
+{% if can_settle and order.payment_method!='yookassa_test' %}
+{% set paid=payments|selectattr('kind','equalto','receipt')|list|first %}
+{% if order.status in ('received','confirmed','paid','preparing','ready','out_for_delivery','completed') %}
+{% if paid or order.status in ('received','confirmed','preparing','ready','out_for_delivery') %}
+<form class="form-grid" data-action="{{ 'refund' if paid else 'receipt' }}" data-revision="{{ bill.revision }}" data-amount="{{ paid.amount_minor if paid else bill.total_minor-gift_paid }}">
+<label>Способ<select name="method">{% if paid %}<option value="{{ paid.method }}">{{ {'cash':'Наличные','terminal':'Терминал','transfer':'Перевод','gift_balance':'Подарочный баланс'}[paid.method] }}</option>{% else %}<option value="cash">Наличные</option><option value="terminal">Терминал</option>{% if transfer_enabled %}<option value="transfer">Перевод</option>{% endif %}{% endif %}</select></label>
+{% if paid and paid.method=='gift_balance' %}<input type="hidden" name="reference" value="gift-balance">
+<label class="check"><input name="confirmed" type="checkbox" required> Вернуть сумму на подарочный баланс покупателя</label>
+<button class="primary">Вернуть на подарочный баланс</button>
+{% else %}
+<label>Номер операции или документа<input name="reference" required minlength="4" maxlength="120"></label>
+<label class="check"><input name="confirmed" type="checkbox" required> {{ 'Денежный возврат уже выполнен на указанную сумму' if paid else 'Средства получены в полном объёме' }}</label>
+<button class="primary">{{ 'Записать возврат' if paid else 'Записать поступление' }}</button>
+{% endif %}
+</form>{% endif %}{% endif %}
+{% if payments %}<form class="form-grid" data-action="file"><label>Чек или фото, до 1,5 МБ<input type="file" name="upload" accept="image/jpeg,image/png,application/pdf" required></label><button>Добавить документ</button></form>{% endif %}
+{% endif %}
+{% if receipts %}<ul>{% for file in receipts %}<li><a href="{{ '/api/admin/store/orders/' if staff else '/account/orders/' }}{{ order.id }}/receipts/{{ file.id }}">Скачать документ №{{ loop.index }}</a></li>{% endfor %}</ul>{% endif %}
+</section>{% endif %}
+<section class="bays-card"><h2>Переписка с магазином</h2>
+<ol class="thread">{% for m in messages %}<li><b>{{ 'Сотрудник' if m.sender=='staff' else 'Покупатель' }}</b> <time datetime="{{ m.at }}">{{ m.at[:16]|replace('T',' ') }}</time><p>{{ m.text }}</p></li>{% else %}<li>Здесь можно уточнить состав и получение заказа.</li>{% endfor %}</ol>
+{% if can_chat %}<form class="form-grid" data-action="message"><label>Сообщение<textarea name="text" required maxlength="2000" rows="3"></textarea></label><button>Отправить сообщение</button></form>{% endif %}
+</section>
+<p id="operationStatus" class="action-status" role="status" aria-live="polite"></p>
+</main></body></html>

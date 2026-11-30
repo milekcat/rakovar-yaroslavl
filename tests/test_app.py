@@ -290,7 +290,8 @@ def test_max_init_data_is_verified_and_identity_is_bound(client, app_module):
     secret=hmac.new(b'WebAppData',token.encode(),hashlib.sha256).digest()
     params['hash']=hmac.new(secret,data_check.encode(),hashlib.sha256).hexdigest()
     raw='&'.join(f'{k}={quote(v, safe="")}' for k,v in params.items())
-    response=client.post('/api/max/auth',json={'init_data':raw})
+    csrf=client.get('/api/store/auth/token').json['csrf_token']
+    response=client.post('/api/max/auth',json={'init_data':raw},headers={'X-CSRF-Token':csrf})
     assert response.status_code == 200
     assert response.json['guest_id']=='max_123456789012345'
     boot=client.get('/api/bootstrap',query_string={'guest_id':'guest-attacker-id-12345'})
@@ -304,7 +305,8 @@ def test_max_init_data_rejects_bad_signature(client, app_module):
     app_module.MAX_BOT_TOKEN='local-test-token'
     values={'auth_date':str(int(time.time())),'user':json.dumps({'id':123456789012345}),'hash':'0'*64}
     raw='&'.join(f'{k}={quote(v, safe="")}' for k,v in values.items())
-    response=client.post('/api/max/auth',json={'init_data':raw})
+    csrf=client.get('/api/store/auth/token').json['csrf_token']
+    response=client.post('/api/max/auth',json={'init_data':raw},headers={'X-CSRF-Token':csrf})
     assert response.status_code == 403
 
 

@@ -1,0 +1,16 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex"><title>Доставки курьера · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><script src="{{ url_for('static',filename='courier.js') }}" defer></script></head>
+<body><header class="bays-header"><a href="/courier">Мои доставки</a><a href="/team/rakovar-control/login">Вход сотрудника</a></header><main class="bays-wrap"><h1>Мои доставки</h1>
+{% set titles={'assigned':'Принять доставку','accepted':'Забрал заказ','en_route':'Прибыл','arrived':'Подтвердить вручение'} %}
+{% set commands={'assigned':'accept','accepted':'pickup','en_route':'arrive','arrived':'handover'} %}
+{% set states={'assigned':'Назначен','accepted':'Подготовка к выдаче','en_route':'В пути','arrived':'У клиента'} %}
+{% for j in jobs %}<section class="bays-card"><h2>{{ j.order_id }}</h2><p class="tag">{{ states[j.status] }}</p><p>{{ j.address }}</p>
+{% if j.phone %}<p><a href="tel:{{ j.phone }}">Позвонить покупателю</a></p>{% endif %}
+<form data-url="/api/staff/courier/tasks/{{ j.order_id }}/{{ commands[j.status] }}" class="form-grid" data-revision="{{ j.revision }}">
+{% if j.status=='arrived' %}<label>Код от покупателя<input name="code" pattern="[0-9]{6}" maxlength="6" inputmode="numeric" required autocomplete="off"></label>{% endif %}
+<button class="primary">{{ titles[j.status] }}</button>
+</form>
+{% if j.status in ('en_route','arrived') %}<button data-location="/api/staff/courier/tasks/{{ j.order_id }}/location" data-revision="{{ j.revision }}" data-seq="{{ j.location_seq }}">Обновить мою позицию</button>{% endif %}
+</section>{% else %}<p>Активных доставок пока нет.</p>{% endfor %}
+<p id="courierStatus" class="action-status" role="status"></p></main></body></html>

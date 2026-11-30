@@ -24,16 +24,16 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 ROLE_PERMISSIONS = {
     "owner": {"*"},
-    "admin": {"shell", "inventory.write", "customers.read", "customers.write", "dashboard.read", "orders.read", "orders.write", "catalog.read", "catalog.write", "promotions.read", "promotions.write", "games.read", "games.write", "content.read", "content.write", "content.publish", "integrations.read", "integrations.manage", "analytics.read", "loyalty.read", "loyalty.write", "settings.read", "settings.write", "audit.read", "staff.manage"},
-    "store_manager": {"shell", "inventory.write", "customers.read", "customers.write", "dashboard.read", "orders.read", "orders.write", "catalog.read", "catalog.write", "promotions.read", "games.read", "loyalty.read", "settings.read"},
+    "admin": {"mail.read", "mail.write", "shell", "inventory.write", "customers.read", "customers.write", "dashboard.read", "orders.read", "orders.write", "payments.record", "catalog.read", "catalog.write", "promotions.read", "promotions.write", "games.read", "games.write", "content.read", "content.write", "content.publish", "integrations.read", "integrations.manage", "analytics.read", "loyalty.read", "loyalty.write", "settings.read", "settings.write", "audit.read", "staff.manage"},
+    "store_manager": {"mail.read", "mail.write", "shell", "inventory.write", "customers.read", "customers.write", "dashboard.read", "orders.read", "orders.write", "payments.record", "catalog.read", "catalog.write", "promotions.read", "games.read", "loyalty.read", "settings.read"},
     "catalog_manager": {"shell", "catalog.read", "catalog.write"},
     "warehouse_operator": {"shell", "catalog.read", "inventory.write"},
-    "order_manager": {"shell", "customers.read", "orders.read", "orders.write", "catalog.read"},
+    "order_manager": {"mail.read", "mail.write", "shell", "customers.read", "orders.read", "orders.write", "catalog.read"},
     "marketing_manager": {"shell", "promotions.read", "promotions.write", "games.read", "games.write", "content.read", "content.write", "integrations.read", "loyalty.read", "loyalty.write", "analytics.read"},
     "content_editor": {"shell", "content.read", "content.write", "catalog.read"},
-    "courier": {"shell"},
-    "customer_support": {"shell", "orders.read", "catalog.read", "customers.read"},
-    "finance_analyst": {"shell", "dashboard.read", "orders.read", "analytics.read", "loyalty.read"},
+    "courier": {"shell", "delivery.own"},
+    "customer_support": {"mail.read", "mail.write", "shell", "orders.read", "catalog.read", "customers.read"},
+    "finance_analyst": {"mail.read", "shell", "dashboard.read", "orders.read", "analytics.read", "loyalty.read"},
     "partner": {"shell"},
 }
 PRIVILEGED_ROLES = {"owner", "admin"}

@@ -15,14 +15,18 @@ from flask import abort, current_app, request
 
 
 ORDER_TRANSITIONS = {
+    "awaiting_weight": {"cancelled"},
+    "awaiting_customer_confirmation": {"cancelled"},
     "received": {"confirmed", "paid", "cancelled"},
     "demo_received": {"confirmed", "paid", "cancelled"},
-    "confirmed": {"paid", "cancelled"},
-    "paid": {"preparing", "ready", "completed", "cancelled"},
-    "preparing": {"ready", "completed", "cancelled"},
-    "ready": {"completed", "cancelled"},
-    "completed": {"cancelled"},
+    "confirmed": {"paid", "preparing", "cancelled"},
+    "paid": {"preparing", "ready", "completed", "cancelled", "refunded"},
+    "preparing": {"ready", "completed", "cancelled", "refunded"},
+    "ready": {"out_for_delivery", "completed", "cancelled", "refunded"},
+    "out_for_delivery": {"completed", "cancelled", "refunded"},
+    "completed": {"cancelled", "refunded"},
     "cancelled": set(),
+    "refunded": set(),
 }
 
 

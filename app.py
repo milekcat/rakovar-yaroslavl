@@ -30,6 +30,9 @@ from catalog_seed import CATALOG_PRODUCTS, CATALOG_VERSION, RETIRED_UNVERIFIED_I
 from max_auth import validate_init_data as verify_max_init_data, MaxInitDataError
 from storage import connect_database, migrate, top_products
 from staff_auth import StaffAccess, StaffError
+import order_desk
+import max_link
+import courier_work
 from commerce_safety import ORDER_TRANSITIONS, init_safety_schema, request_receipt, save_receipt
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -259,7 +262,7 @@ def csrf_token() -> str:
 
 def csrf_valid() -> bool:
     supplied = request.headers.get("X-CSRF-Token") or json_body().get("csrf_token") or request.form.get("csrf_token")
-    expected = session.get("admin_csrf") if (request.path.startswith("/admin") or request.path.startswith("/api/admin") or request.endpoint in ("admin_login", "admin_login_post")) else session.get("public_csrf")
+    expected = session.get("admin_csrf") if (request.path.startswith("/admin") or request.path.startswith(("/api/admin","/api/staff/")) or request.endpoint in ("admin_login", "admin_login_post")) else session.get("public_csrf")
     return bool(supplied and expected and hmac.compare_digest(str(supplied), str(expected)))
 
 
@@ -271,9 +274,9 @@ def require_csrf():
 staff_access.register_routes(require_csrf)
 
 
-def audit(c: sqlite3.Connection, action: str, entity: str, entity_id: str = "", details: dict | None = None):
+def audit(c: sqlite3.Connection, action: str, entity: str, entity_id: str = "", details: dict | None = None, *, actor=None):
     c.execute("INSERT INTO audit_log(actor,action,entity,entity_id,details_json,created_at) VALUES(?,?,?,?,?,?)",
-              (staff_access.actor(), action, entity, str(entity_id), json.dumps(details or {}, ensure_ascii=False), NOW()))
+              (actor if actor is not None else staff_access.actor(), action, entity, str(entity_id), json.dumps(details or {}, ensure_ascii=False), NOW()))
 
 
 def rate_limited(scope: str, limit: int, window_seconds: int = 60) -> bool:
@@ -522,17 +525,16 @@ def validate_max_init_data(init_data: str) -> dict:
 def security_headers(resp):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
-    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    private_page=request.path.startswith(('/api/','/admin','/team/','/account'))
-    if private_page:
-        resp.headers["Cache-Control"] = "no-store"
-    elif request.path.startswith('/media/'):
-        pass  # Content-addressed uploads already carry an immutable cache policy.
-    elif resp.mimetype=='text/html' or request.path.endswith(('.js','.css')):
-        resp.headers["Cache-Control"] = "no-cache"
-    else:
-        resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=" + ("(self)" if request.path=="/courier" else "()")
+    private_page=request.path.startswith(('/api/','/admin','/team/','/account','/courier','/club','/games','/certificates/purchase/'))
+    if not resp.cache_control.no_store and not request.path.startswith('/media/'):
+        if private_page:
+            resp.headers["Cache-Control"] = "no-store"
+        elif resp.mimetype=='text/html' or request.path.endswith(('.js','.css')):
+            resp.headers["Cache-Control"] = "no-cache"
+        else:
+            resp.headers["Cache-Control"] = "public, max-age=300"
     if request.path.startswith(('/admin','/team/','/account')):resp.headers['X-Robots-Tag']='noindex, nofollow'
     resp.headers["Content-Security-Policy"] = "default-src 'self' https: data:; script-src 'self' https://st.max.ru; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data:; connect-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     return resp
@@ -557,7 +559,8 @@ def notify_max_admin_order(order_id: str, total_rub: int, item_count: int, sourc
 def storefront():
     with connect_db() as c:
         settings={r["setting_key"]:r["setting_value"] for r in c.execute("SELECT setting_key,setting_value FROM site_settings")}
-    return render_template("storefront.html", demo_mode=DEMO_MODE, site_settings=settings)
+    from payment_sandbox import configuration
+    return render_template("storefront.html", payment_sandbox=bool(configuration(store)), demo_mode=DEMO_MODE, site_settings=settings)
 
 
 @app.get("/admin/login")
@@ -615,15 +618,7 @@ def admin_logout():
 def max_auth():
     if rate_limited("max_auth", 30):
         return jsonify(error="rate_limited"), 429
-    data = json_body()
-    verified = validate_max_init_data(data.get("init_data", ""))
-    guest_id = f"max_{verified['user_id']}"
-    session.clear()
-    session.permanent = True
-    session["max_guest_id"] = guest_id
-    session["max_user_id"] = verified["user_id"]
-    session["max_auth_date"] = verified["auth_date"]
-    return jsonify(status="authenticated", guest_id=guest_id, user={"id":verified["user_id"],"first_name":verified["user"].get("first_name","")}, start_param=verified.get("start_param", ""), csrf_token=csrf_token())
+    return max_link.launch(store)
 
 
 @app.post("/api/max/webhook")
@@ -1009,67 +1004,75 @@ def admin_order_update(order_id):
         order = c.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
         if not order:
             abort(404)
-        previous = order["status"]
-        if previous == status:
-            return jsonify(status="updated", tickets_awarded=0, tickets_reversed=0)
-        if status not in ORDER_TRANSITIONS.get(previous, set()):
-            return jsonify(error="invalid_order_transition", previous_status=previous,
-                           allowed_statuses=sorted(ORDER_TRANSITIONS.get(previous, set()))), 409
-        if status == "paid":
-            reversed_before = c.execute("SELECT 1 FROM ticket_ledger WHERE guest_id=? AND source_type IN ('purchase_reversal','purchase_promo_reversal') AND source_id=?",(order["guest_id"],order_id)).fetchone() if order["guest_id"] else None
-            if previous == "cancelled" or reversed_before:
-                return jsonify(error="cancelled_order_cannot_be_reopened",message="Создайте новый заказ вместо повторного открытия отменённого."),409
-        c.execute("UPDATE orders SET status=? WHERE id=?", (status, order_id))
-        awarded = 0
-        if status == "paid" and previous != "paid" and order["guest_id"]:
-            eligible_spend = max(0, int(order["subtotal_rub"]) - int(order["discount_rub"]))
-            loyalty_rate = get_loyalty_rate(c)
-            purchase_tickets = eligible_spend // loyalty_rate
-            if purchase_tickets:
-                if credit_tickets(c, order["guest_id"], purchase_tickets,
-                                  f"Покупка {order_id}", "purchase", order_id,
-                                  {"eligible_spend_rub":eligible_spend,"rate_rub":loyalty_rate}):
-                    awarded += purchase_tickets
-            if order["promo_code"]:
-                promo = c.execute("SELECT ticket_reward FROM promotions WHERE code=?", (order["promo_code"],)).fetchone()
-                if promo and int(promo["ticket_reward"] or 0):
-                    reward = int(promo["ticket_reward"])
-                    if credit_tickets(c, order["guest_id"], reward, f"Промоакция {order['promo_code']}",
-                                      "purchase_promo", order_id, {"code":order["promo_code"]}):
-                        awarded += reward
-            referral_result = qualify_referral_for_paid_order(c, order)
-            if referral_result.get("awarded"):
-                awarded += int(referral_result.get("friend_tickets", 0))
-        reversed_tickets = 0
-        if status == "cancelled" and order["guest_id"]:
-            # Reverse the exact ledger amounts originally granted, not today's loyalty/promo settings.
-            purchase_ledger = c.execute("SELECT delta FROM ticket_ledger WHERE guest_id=? AND source_type='purchase' AND source_id=?",
-                                        (order["guest_id"],order_id)).fetchone()
-            base_award = int(purchase_ledger["delta"]) if purchase_ledger else 0
-            if base_award and adjust_tickets(c, order["guest_id"], -base_award,
-                    f"Отмена оплаченного заказа {order_id}", "purchase_reversal", order_id,
-                    {"reversed_source":"purchase"}):
-                reversed_tickets += base_award
-            promo_ledger = c.execute("SELECT delta FROM ticket_ledger WHERE guest_id=? AND source_type='purchase_promo' AND source_id=?",
-                                     (order["guest_id"],order_id)).fetchone()
-            promo_award = int(promo_ledger["delta"]) if promo_ledger else 0
-            if promo_award and adjust_tickets(c, order["guest_id"], -promo_award,
-                    f"Отмена промо-билета заказа {order_id}", "purchase_promo_reversal", order_id,
-                    {"code":order["promo_code"]}):
-                reversed_tickets += promo_award
-            referral = c.execute("SELECT * FROM referral_attributions WHERE referred_guest_id=? AND qualified_order_id=? AND status='rewarded'", (order["guest_id"], order_id)).fetchone()
-            if referral:
-                for beneficiary, source_type, reward, reason in [
-                    (referral["referrer_guest_id"], "referral_inviter_reversal", int(referral["referrer_reward"]), "Сторнирование реферального бонуса: заказ друга отменён"),
-                    (order["guest_id"], "referral_friend_reversal", int(referral["friend_reward"]), "Сторнирование бонуса приглашённого: заказ отменён"),
-                ]:
-                    if reward and adjust_tickets(c, beneficiary, -reward, reason, source_type, order_id, {"reversed_order":order_id}):
-                        reversed_tickets += reward
-                c.execute("UPDATE referral_attributions SET status='reversed' WHERE referred_guest_id=?", (order["guest_id"],))
-        store.after_status(c, order, previous, status)
-        audit(c, "update_status", "order", order_id, {"status":status,"tickets_awarded":awarded,"tickets_reversed":reversed_tickets})
-        c.execute("INSERT INTO order_status_history(id,order_id,previous_status,new_status,actor,created_at) VALUES(?,?,?,?,?,?)",
-                  (secrets.token_hex(16), order_id, previous, status, staff_access.actor(), dt.datetime.now(dt.timezone.utc).isoformat()))
+        return transition_order(c,order,status)
+
+
+def transition_order(c,order,status,*,preserve_stage=False,actor=None):
+    order_id = order["id"]
+    order_desk.settlement_guard(c,order,status)
+    previous = order["status"]
+    if previous == status:
+        return jsonify(status="updated", tickets_awarded=0, tickets_reversed=0)
+    if not preserve_stage and status not in ORDER_TRANSITIONS.get(previous, set()):
+        return jsonify(error="invalid_order_transition", previous_status=previous,
+                       allowed_statuses=sorted(ORDER_TRANSITIONS.get(previous, set()))), 409
+    if status == "paid":
+        reversed_before = c.execute("SELECT 1 FROM ticket_ledger WHERE guest_id=? AND source_type IN ('purchase_reversal','purchase_promo_reversal') AND source_id=?",(order["guest_id"],order_id)).fetchone() if order["guest_id"] else None
+        if previous == "cancelled" or reversed_before:
+            return jsonify(error="cancelled_order_cannot_be_reopened",message="Создайте новый заказ вместо повторного открытия отменённого."),409
+    actor = actor if actor is not None else staff_access.actor()
+    if not preserve_stage:c.execute("UPDATE orders SET status=? WHERE id=?", (status, order_id))
+    if status in ("cancelled","refunded"):courier_work.close(c,store,order_id,actor)
+    awarded = 0
+    if status == "paid" and previous != "paid" and order["guest_id"]:
+        eligible_spend = max(0, int(order["subtotal_rub"]) - int(order["discount_rub"]))
+        loyalty_rate = get_loyalty_rate(c)
+        purchase_tickets = eligible_spend // loyalty_rate
+        if purchase_tickets:
+            if credit_tickets(c, order["guest_id"], purchase_tickets,
+                              f"Покупка {order_id}", "purchase", order_id,
+                              {"eligible_spend_rub":eligible_spend,"rate_rub":loyalty_rate}):
+                awarded += purchase_tickets
+        if order["promo_code"]:
+            promo = c.execute("SELECT ticket_reward FROM promotions WHERE code=?", (order["promo_code"],)).fetchone()
+            if promo and int(promo["ticket_reward"] or 0):
+                reward = int(promo["ticket_reward"])
+                if credit_tickets(c, order["guest_id"], reward, f"Промоакция {order['promo_code']}",
+                                  "purchase_promo", order_id, {"code":order["promo_code"]}):
+                    awarded += reward
+        referral_result = qualify_referral_for_paid_order(c, order)
+        if referral_result.get("awarded"):
+            awarded += int(referral_result.get("friend_tickets", 0))
+    reversed_tickets = 0
+    if status in {"cancelled", "refunded"} and order["guest_id"]:
+        # Reverse the exact ledger amounts originally granted, not today's loyalty/promo settings.
+        purchase_ledger = c.execute("SELECT delta FROM ticket_ledger WHERE guest_id=? AND source_type='purchase' AND source_id=?",
+                                    (order["guest_id"],order_id)).fetchone()
+        base_award = int(purchase_ledger["delta"]) if purchase_ledger else 0
+        if base_award and adjust_tickets(c, order["guest_id"], -base_award,
+                f"Отмена оплаченного заказа {order_id}", "purchase_reversal", order_id,
+                {"reversed_source":"purchase"}):
+            reversed_tickets += base_award
+        promo_ledger = c.execute("SELECT delta FROM ticket_ledger WHERE guest_id=? AND source_type='purchase_promo' AND source_id=?",
+                                 (order["guest_id"],order_id)).fetchone()
+        promo_award = int(promo_ledger["delta"]) if promo_ledger else 0
+        if promo_award and adjust_tickets(c, order["guest_id"], -promo_award,
+                f"Отмена промо-билета заказа {order_id}", "purchase_promo_reversal", order_id,
+                {"code":order["promo_code"]}):
+            reversed_tickets += promo_award
+        referral = c.execute("SELECT * FROM referral_attributions WHERE referred_guest_id=? AND qualified_order_id=? AND status='rewarded'", (order["guest_id"], order_id)).fetchone()
+        if referral:
+            for beneficiary, source_type, reward, reason in [
+                (referral["referrer_guest_id"], "referral_inviter_reversal", int(referral["referrer_reward"]), "Сторнирование реферального бонуса: заказ друга отменён"),
+                (order["guest_id"], "referral_friend_reversal", int(referral["friend_reward"]), "Сторнирование бонуса приглашённого: заказ отменён"),
+            ]:
+                if reward and adjust_tickets(c, beneficiary, -reward, reason, source_type, order_id, {"reversed_order":order_id}):
+                    reversed_tickets += reward
+            c.execute("UPDATE referral_attributions SET status='reversed' WHERE referred_guest_id=?", (order["guest_id"],))
+    store.after_status(c, order, previous, status)
+    audit(c, "update_status", "order", order_id, {"status":status,"tickets_awarded":awarded,"tickets_reversed":reversed_tickets},actor=actor)
+    c.execute("INSERT INTO order_status_history(id,order_id,previous_status,new_status,actor,created_at) VALUES(?,?,?,?,?,?)",
+              (secrets.token_hex(16), order_id, previous, status, actor, dt.datetime.now(dt.timezone.utc).isoformat()))
     return jsonify(status="updated", tickets_awarded=awarded, tickets_reversed=reversed_tickets)
 
 
@@ -1392,9 +1395,11 @@ def admin_settings():
 def admin_settings_update():
     require_csrf(); data=json_body()
     allowed={"hero_title":140,"hero_text":600,"hero_cta":40,"promo_title":140,"promo_text":300,"footer_notice":180,
-             "contact_address":180,"contact_phone":40,"contact_hours":120}
+             "contact_address":180,"contact_phone":40,"contact_hours":120,"site_background":39}
     if not data or any(k not in allowed or not isinstance(v,str) or len(v)>allowed[k] for k,v in data.items()): abort(400)
+    if "site_background" in data and data["site_background"] and not re.fullmatch(r"/media/[a-f0-9]{32}", data["site_background"]): abort(400)
     with connect_db() as c:
+        if data.get("site_background") and not c.execute("SELECT id FROM shop_media WHERE id=?", (data["site_background"][7:],)).fetchone(): abort(400)
         for key,value in data.items():
             c.execute("INSERT INTO site_settings(setting_key,setting_value,updated_at) VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,updated_at=excluded.updated_at",(key,value.strip(),NOW()))
         audit(c,"update","site_settings","global",data)
@@ -1652,10 +1657,12 @@ from shop import Store
 import sys
 store = Store(sys.modules[__name__])
 store.register()
+from pwa import register as register_pwa
+register_pwa(app,BASE_DIR,STATIC_ASSET_VERSIONS)
 
 @app.before_request
 def hide_legacy_staff_entry():
-    if request.content_length and request.content_length>256*1024 and request.endpoint!='store_media_upload':abort(413)
+    if request.content_length and request.content_length>256*1024 and request.endpoint not in ('store_media_upload','order_staff_file','erp_mail_draft_save'):abort(413)
     if os.environ.get('HIDE_STAFF_ENTRY','false').lower()=='true' and request.path in ('/admin','/admin/login'):
         if not staff_access.current_principal():abort(404)
 

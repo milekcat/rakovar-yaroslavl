@@ -41,7 +41,7 @@ def database(request, tmp_path):
 
 def test_versioned_migrations_are_idempotent_and_preserve_rows(database):
     with database() as connection:
-        assert storage.migrate(connection) == ["0001_core", "0002_legacy_columns", "0003_staff_and_safety", "0004_provider_connections", "0005_store_operations", "0006_shop_media", "0007_catalog_overrides"]
+        assert storage.migrate(connection) == ["0001_core", "0002_legacy_columns", "0003_staff_and_safety", "0004_provider_connections", "0005_store_operations", "0006_shop_media", "0007_catalog_overrides", "0008_order_desk", "0009_club", "0010_games", "0011_delivery_tasks", "0012_max_link", "0013_payment_attempt", "0015_mail_center", "0016_game_calendar", "0017_gift_certificates"]
         connection.execute("INSERT INTO visitors(guest_id,tickets,created_at) VALUES(?,?,?)", ("visitor-migration", 7, "2026-11-09"))
     with database() as connection:
         assert storage.migrate(connection) == []

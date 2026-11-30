@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><title>Клуб · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><script src="{{ url_for('static',filename='club-pages.js') }}" defer></script></head>
+<body><header class="bays-header"><a href="/">← В магазин</a><a href="/account">Мой кабинет</a></header><main class="bays-wrap">
+<h1>Морской клуб</h1><p class="notice">Играйте, возвращайтесь к своей партии и следите за наградами в кабинете.</p>
+<a class="primary" href="/games">Перейти к играм</a>
+<section class="bays-card"><h2>Жемчужины</h2><p><strong>{{ wallet.balance }}</strong> · Статус покупателя «{{ wallet.tier }}»</p>
+{% if active %}<p>{{ settings.rate }} жемчужин за каждые полные 100 ₽ оплаченных товаров после скидок, {{ settings.first_bonus }} за первый подходящий заказ. Начисление после получения заказа. Доставка в расчёт не входит.</p>
+{% else %}<p>Начисление за новые покупки откроется после утверждения правил программы.</p>{% endif %}
+{% if wallet.debt %}<p>После возврата {{ wallet.debt }} жемчужин удержатся из следующих начислений.</p>{% endif %}
+{% if wallet.history %}<details><summary>История</summary><ul>{% for e in wallet.history %}<li>{{ e.reason }} · {{ '%+d'|format(e.balance_delta) }}</li>{% endfor %}</ul></details>{% endif %}
+</section>
+<section class="bays-card"><h2>Награды</h2>
+{% set explanations={'purchase_required':'Пока не хватает завершённых оплаченных покупок','campaign_closed':'Период выдачи закрыт','insufficient_pearls':'Пока не хватает доступных жемчужин','reward_user_limit':'Лимит этого покупателя достигнут','campaign_exhausted':'Весь запас зарезервирован'} %}
+{% for row in campaigns %}<article class="bays-card"><h3>{{ row.title }}</h3><p>{{ row.rules }}</p>
+<p>{{ row.price }} жемчужин · Осталось {{ row.left }} · {{ row.min_orders }} подходящих заказов за {{ row.period_days }} дней</p>
+{% if row.blocked %}<p>{{ explanations[row.blocked] }}</p>{% elif authenticated %}<button type="button" data-club="reserve" data-id="{{ row.id }}">Зарезервировать</button>{% else %}<a href="/account">Войти для получения</a>{% endif %}
+</article>{% else %}<p>Доступных кампаний пока нет.</p>{% endfor %}
+{% for c in claims %}<article class="bays-card"><h3>{{ c.title }}</h3>
+{% if c.state=='reserved' %}<div class="action-row"><button data-club="issue" data-id="{{ c.id }}">Получить код</button><button data-club="cancel" data-id="{{ c.id }}">Отменить резерв</button></div>
+{% elif c.state=='issued' %}<button data-club="code" data-id="{{ c.id }}">Показать мой код</button><output></output>{% else %}<p>Резерв отменён</p>{% endif %}</article>{% endfor %}
+</section><p class="action-status" id="clubStatus" role="status"></p>
+</main></body></html>

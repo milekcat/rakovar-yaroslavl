@@ -121,3 +121,40 @@ Definition of Done: функционал, права, ошибки, мобиль
 | 2026-11-28 | REW-01 | Новые бонусные рубли исключены по решению владельца | DESIGNED; миграция NOT_VERIFIED |
 | 2026-11-28 | AUD-01 | README и STORE_OPERATIONS прочитаны; стек Flask/PostgreSQL/vanilla JS | Документация, не runtime |
 | 2026-11-28 | ALL | Каталог внешних кандидатов и требования зафиксированы | DESIGNED; внешние SHA и лицензии не проверены |
+
+## 8. Business OS — расширение ERP
+Все задачи DESIGNED / NOT_VERIFIED, кроме отдельно отмеченных. Ориентиры: https://iiko.ru/, https://rkeeper.ru/, https://saby.ru/presto/restaurant, https://www.odoo.com/industries/restaurant, https://pos.toasttab.com/, https://www.shopify.com/pos/omnichannel.
+| ID | Приоритет / зависимости | Требования и приёмка |
+|---|---|---|
+| CORE-01 | P0 / AUD-01 | Единые справочники точек, складов, SKU, единиц, контрагентов; scoped RBAC, аудит, стабильные ID. |
+| OMS-01 | P0 / ORD-01 | Заказы сайта, телефона, кассы, VK/MAX, агрегаторов; дедупликация, SLA, чат, история и версии. |
+| WMS-01 | P0 / CORE-01 | Партии, FEFO, сроки, закупочная цена, резерв, перемещения, падёж, разморозка, пересорт, инвентаризация; баланс движений сходится. |
+| SRM-01 | P0 / WMS-01 | Поставщики, договоры, заявки, сравнение цен/качества, приёмка, претензии, возвраты и задолженность. |
+| MFG-01 | P0 / WMS-01 | Версионированные техкарты, брутто/нетто, выход, потери, полуфабрикаты, аллергены, фактическая себестоимость; исключить двойное списание. |
+| KDS-01 | P1 / MFG-01 | Сенсорная кухня, станции, таймеры, приоритеты, комментарии, выдача; связь с заказом. |
+| FIN-01 | P0 / OMS-01,WMS-01 | Управленческий ledger, P&L, ДДС, бюджеты, план-факт, задолженность, центры затрат; drill-down и сверка. |
+| FIN-02 | P0 / FIN-01 | Кассовые смены, выписки, комиссии, возвраты, сверка эквайринга, экспорт 1С/Saby. |
+| POS-01 | P1 / FIN-02 | Касса, весы, сканер, ККТ/ОФД через поддерживаемые драйверы, смешанная оплата, очередь, offline reconciliation. |
+| HR-01 | P1 / CORE-01 | Сотрудники, роли, графики, табель, задачи, KPI, обучение, чек-листы, согласования. |
+| CRM-01 | P1 / OMS-01 | Customer 360, согласия, RFM, обращения, отзывы, персональные предложения, отписка. |
+| PART-01 | P1 / REW-02 | Партнёрские кабинеты, договоры, фонды, коды, CPA/CPL, атрибуция, маркировка рекламы, отчёты и изоляция. |
+| BI-01 | P1 / FIN-01 | Кабинет владельца: выручка, маржа, food cost, списания, SLA, персонал, доставка, маркетинг, игры; детализация до операции. |
+| GOV-01 | P0 / CORE-01 | Матрица применимости Меркурий, Честный знак, ЕГАИС, ККТ, ЭДО; официальные API, sandbox и сверки. |
+| FLOW-01 | P2 / CORE-01 | Версионированные trigger/condition/action, dry-run, согласования, лимиты, idempotency и аудит. |
+| AI-01 | P2 / BI-01 | Ассистенты финансов, склада, кухни, маркетинга, доставки, поддержки, игр; read-only, источники, ACL, защита от prompt injection, подтверждение действий. |
+| IOT-01 | P2 / WMS-01 | Весы, температура, кислород, калибровка, пороги, история и уведомления. |
+| DOC-01 | P1 / CORE-01 | Документы, версии, согласование, ACL, архив, сроки хранения, ЭДО. |
+| MAIL-01 | P0 / SEC-01 | Самостоятельный mail server, DNS, TLS, PTR, SPF/DKIM/DMARC, backup/restore, no-open-relay. BLOCKED до проверки домена и IP. |
+| MAIL-02 | P1 / MAIL-01 | Mail Center ERP: ящики, алиасы, квоты, папки, поиск, цепочки, вложения, черновики, общие ящики, делегирование, подписи, аудит. |
+| MAIL-03 | P0 / MAIL-01, AUTH-01 | Подтверждение email, reset, уведомления, чеки; durable outbox, worker, хешированные одноразовые токены, expiry, rate limits, нейтральные ответы, ambiguous state. |
+| MAIL-04 | P1 / MAIL-02 | Рассылки по согласию, сегменты, preview, лимиты, отписка, suppression, bounce/complaint, аналитика. |
+| MAIL-05 | P1 / MAIL-01 | TLS-only SMTP transport, opt-in, env secrets, unit tests; IMPLEMENTED в feature branch, NOT_VERIFIED до тестов. |
+
+### Почтовая архитектура
+Кандидат Stalwart, документация https://www.stalwart.email/docs/install/requirements/ и https://stalw.art/docs/install/security/; альтернативы Postfix+Dovecot, mailcow, docker-mailserver. Перед установкой проверить актуальный релиз, LICENSE, бесплатные функции, ресурсы и зависимости. MTA отдельно от Flask; SMTP 465/587 TLS для транзакций, JMAP/IMAP для ящиков, scoped admin API после проверки разрешений. Не давать ERP root admin. Mail Center — основной рабочий интерфейс; админка управляет ящиками, правами, алиасами, квотами, очередью, DNS/TLS, backup и журналом. HTML sanitization, проверка вложений, блокировка remote images, защита IDOR/SSRF. Отдельные потоки transactional и marketing. Предлагаемые адреса info, orders, support, partners, accounting, no-reply, postmaster, abuse; утвердить владельцем.
+Публичный mail host требует статический IP, PTR, входящий/исходящий 25, MX, DNS-only A/AAAA; обычный Cloudflare HTTP Tunnel не заменяет SMTP. Проверить CGNAT/ISP, не использовать незарегистрированный production домен. Если домашняя сеть не подходит, отдельно согласовать хост или relay. Бесплатная лицензия не гарантирует нулевые расходы. Не менять DNS и не отправлять реальные письма до приёмки.
+Первая реализация mail_transport.py и tests/test_mail_transport.py. Включение через RAKOVAR_MAIL_ENABLED=1, RAKOVAR_MAIL_HOST, RAKOVAR_MAIL_PORT=465, RAKOVAR_MAIL_USERNAME, RAKOVAR_MAIL_PASSWORD, RAKOVAR_MAIL_SENDER. Не хранить секреты в Git. Модуль не подключён к Flask; следующий этап durable outbox и worker. SMTP accepted не равно delivered; неоднозначный результат после DATA не повторять вслепую.
+### Источники дополнительного исследования
+https://github.com/frappe/hrms, https://github.com/Dolibarr/dolibarr, https://github.com/tryton/tryton, https://github.com/apache/superset, https://github.com/metabase/metabase, https://github.com/node-red/node-red, https://github.com/n8n-io/n8n, https://github.com/zammad/zammad, https://github.com/documenso/documenso, https://github.com/paperless-ngx/paperless-ngx, https://github.com/louislam/uptime-kuma, https://github.com/open-telemetry, https://github.com/thingsboard/thingsboard. Все кандидаты NOT_VERIFIED.
+### Аудит
+Изучены определения функций app.py, shop.py, storage.py, staff_auth.py, connections.py, static/shop-admin.js и README. Базовые заказы, склад, роли, интеграции и legacy бонусы подтверждены на уровне исходников; полный аудит дерева, миграций, локального HEAD и runtime остаётся AUD-01. Новая ERP не должна обходить текущие транзакции и ACL.

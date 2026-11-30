@@ -32,6 +32,13 @@ TABLES = (
 )
 SKIPPED = frozenset({"schema_migrations", "max_webhook_leases", "staff_accounts",
     "staff_sessions", "staff_mfa", "staff_login_events", "staff_login_guards", "provider_connections", "shop_profiles", "shop_accounts", "shop_sessions", "shop_order_details", "shop_media"})
+PRIVATE_CURRENT = frozenset({
+    "shop_order_quotes","shop_order_calculations","shop_order_invoices","shop_order_settlements","shop_order_thread","shop_order_receipts",
+    "club_purchase_policy","club_wallet","club_purchase","club_wallet_entries","club_reward_campaigns","club_reward_codes","club_reward_claims","club_reward_history",
+    "marina_games","marina_progress","marina_settings","shop_delivery_tasks","shop_delivery_events","shop_delivery_location",
+    "shop_max_link","shop_max_launch","shop_test_payment","erp_mail_drafts",
+    "shop_gift_purchases","shop_gift_cards","shop_gift_allocations","shop_gift_ledger",
+})
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -55,11 +62,14 @@ def inspect_source(connection):
     if connection.execute("PRAGMA foreign_key_check").fetchone():
         raise TransferError("Source SQLite foreign key check failed")
     names = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-    unknown = names - set(TABLES) - SKIPPED
+    unknown = names - set(TABLES) - SKIPPED - PRIVATE_CURRENT
     if unknown:
         raise TransferError("Unknown source tables require an explicit migration: " + ", ".join(sorted(unknown)))
     if "shop_order_details" in names and connection.execute("SELECT COUNT(*) FROM shop_order_details").fetchone()[0]:
         raise TransferError("Encrypted customer orders require a dedicated protected migration")
+    for table in sorted(names & PRIVATE_CURRENT):
+        if connection.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+            raise TransferError("Private customer or operations records require a dedicated protected migration")
     if "orders" in names:
         columns = {r[1] for r in connection.execute("PRAGMA table_info(orders)")}
         required = {"is_demo", "customer_label", "contact_label", "address_label"}

@@ -1,0 +1,12 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Игровая бухта · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='marina.css') }}"></head>
+<body><header class="bays-header"><a href="/club">← Клуб и награды</a><a href="/">Меню</a></header><main class="bays-wrap">
+<h1>Игровая бухта</h1><p class="notice">Опыт за пройденные задания · <strong>{{ xp }} XP</strong>. Партии сохраняются после каждого действия.</p>
+<div class="bays-grid marina-grid">
+{% for slug, game in games.items() %}<a class="bays-card marina-link" data-theme="{{ slug }}" href="/games/{{ slug }}"><span class="marina-emblem" aria-hidden="true">{{ {'match-4':'🦞','merge':'🦐','aquarium':'🐠','river':'⚓','chef':'🍲','memory':'🐚'}[slug] }}</span><h2>{{ game[0] }}</h2><p>{{ game[1] }}</p>
+{% if slug in active %}<strong>Продолжить партию →</strong>{% else %}<span>Открыть →</span>{% endif %}</a>{% endfor %}
+{% if wheel %}<a class="bays-card marina-link" href="/#club"><span class="marina-emblem" aria-hidden="true">✦</span><h2>Колесо клуба</h2><p>Бесплатное вращение за билет.</p></a>{% endif %}
+</div>
+{% if progress %}<section class="bays-card"><h2>Мои результаты</h2><ul>{% for p in progress if p.game in games %}<li>{{ games[p.game][0] }} · уровень {{ p.level }} · {{ p.best_score }} очков · {{ p.stars }} ★</li>{% endfor %}</ul></section>{% endif %}
+</main></body></html>
