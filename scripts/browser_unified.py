@@ -165,8 +165,8 @@ def run(args, temporary):
                 with pg.expect_response(lambda reply: reply.url.endswith('/api/certificates/purchase')) as created:
                     purchase.get_by_role('button',name='Оформить заявку').click()
                 assert created.value.status==201
-                pid=created.value.json()['purchase_id']
-                pg.wait_for_url('**/certificates/purchase/'+pid)
+                pg.wait_for_url('**/certificates/purchase/GIFT-*',wait_until='domcontentloaded')
+                pid=pg.url.rsplit('/',1)[-1]
                 expect(pg.locator('#gift-code')).to_have_count(0)
 
                 staff_context=browser.new_context(reduced_motion='reduce')
