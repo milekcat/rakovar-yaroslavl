@@ -204,17 +204,20 @@ def main():
                         for field in revise.locator('[data-weight]').all():
                             field.fill(str(int(field.input_value()) + 5))
                         revise.locator('[name="reason"]').fill("Synthetic weight check")
-                        with page.expect_response(lambda r: r.url.endswith('/revise') and r.status == 200):
+                        with page.expect_navigation(wait_until='domcontentloaded'), page.expect_response(
+                                lambda r: r.url.endswith('/revise') and r.status == 200):
                             revise.locator('button[type="submit"], .primary').click()
                         page.goto(origin + f"/account/orders/{order_id}")
-                        with page.expect_response(lambda r: r.url.endswith('/accept') and r.status == 200):
+                        with page.expect_navigation(wait_until='domcontentloaded'), page.expect_response(
+                                lambda r: r.url.endswith('/accept') and r.status == 200):
                             page.locator('[data-action="accept"] button').click()
                         page.goto(desk_url)
                     receipt = page.locator('[data-action="receipt"]')
                     expect(receipt).to_be_visible()
                     receipt.locator('[name="reference"]').fill("synthetic-browser-receipt")
                     receipt.locator('[name="confirmed"]').check()
-                    with page.expect_response(lambda r: r.url.endswith('/receipt') and r.status == 200):
+                    with page.expect_navigation(wait_until='domcontentloaded'), page.expect_response(
+                            lambda r: r.url.endswith('/receipt') and r.status == 200):
                         receipt.locator('button').click()
                     page.goto(origin + "/admin")
                     page.locator('[data-tab="orders"]').click()
