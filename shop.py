@@ -18,19 +18,31 @@ import time
 from decimal import Decimal, InvalidOperation
 
 from flask import abort, jsonify, request, session, render_template, Response
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
+import cart_advice
+import courier_work
+import club_pearls
+import gift_certificates
+import order_desk
+import marina
+import mail_center
+import payment_sandbox
+import max_link
 from commerce_safety import request_receipt, save_receipt
 from connections import ConnectionError
 
 DEFAULTS = {
     'accepting_orders': True, 'delivery_fee': 350, 'delivery_minimum': 1000,
-    'free_delivery_from': 5000, 'cashback_percent': 5, 'bonus_spend_percent': 20,
+    'free_delivery_from': 5000, 'cashback_percent': 0, 'bonus_spend_percent': 20,
     'loyalty_enabled': True, 'welcome_bonus': 0, 'notification_channels': [],
     'order_comment': 'Оплата при получении. Оператор подтвердит время и способ оплаты.',
     'builder_enabled': True, 'contests_visible': False, 'catalog_page_size': 24,
+    'pearls': club_pearls.DEFAULT, 'cart_advice_mode': 'auto', 'cart_advice_products': [],
+    'manual_transfer_enabled': False,
     'gift_mappings': {'prize-sauce':'sauce-creamy-garlic'},
 }
-STATUS = {'received':'Новый','demo_received':'Новый','confirmed':'Подтверждён','paid':'Оплачен',
+STATUS = {'awaiting_weight':'Ожидает взвешивания','awaiting_customer_confirmation':'Требуется согласование','refunded':'Возврат подтверждён','out_for_delivery':'Курьер в пути','received':'Новый','demo_received':'Новый','confirmed':'Подтверждён','paid':'Оплачен',
           'preparing':'Готовится','ready':'Готов к выдаче','completed':'Завершён','cancelled':'Отменён'}
 
 
@@ -51,7 +63,7 @@ class Store:
 
     def settings(self, c):
         row = c.execute("SELECT setting_value FROM site_settings WHERE setting_key='store_operations'").fetchone()
-        return {**DEFAULTS, **(json.loads(row[0]) if row else {})}
+        return {**DEFAULTS, **(json.loads(row[0]) if row else {}), 'cashback_percent': 0, 'welcome_bonus': 0}
 
     def principal_can(self, permission):
         principal = self.a.staff_access.current_principal() or {}
@@ -94,6 +106,7 @@ class Store:
             if product['price_on_request'] or product['price']<=0 or (product['image'].endswith('.svg') and not product.get('image_url')):
                 continue  # Unpriced drafts stay in the staff catalog, never become VK purchase links.
             inv=self.inventory(c,product)
+            if not self.a.DEMO_MODE and not (product['price_verified'] and product['stock_confirmed'] and inv['tracked']):continue
             product.update(quantity_step=inv['step_milli']/1000, stock_tracked=bool(inv['tracked']),
                            available_quantity=(inv['quantity_milli']//inv['step_milli'])*inv['step_milli']/1000 if inv['tracked'] else 50,
                            availability='В наличии' if inv['tracked'] and inv['quantity_milli']>0 else 'Нет в наличии' if inv['tracked'] else 'Под заказ')
@@ -123,6 +136,7 @@ class Store:
             p=c.execute('SELECT * FROM products WHERE id=? AND active=1',(pid,)).fetchone()
             if not p or p['price_on_request'] or p['price']<=0 or self.a.is_non_brand_product(dict(p)):abort(409,description='item_unavailable')
             inv=self.inventory(c,p)
+            if not self.a.DEMO_MODE and not (p['price_verified'] and p['stock_confirmed'] and inv['tracked']):abort(409,description='item_unavailable')
             if milli<inv['step_milli'] or milli>50000 or milli%inv['step_milli']:abort(400,description='invalid_quantity_step')
             if inv['tracked'] and inv['quantity_milli']<milli:abort(409,description='insufficient_stock')
             line=(p['price']*milli+500)//1000;subtotal+=line
@@ -149,6 +163,7 @@ class Store:
             p=c.execute('SELECT * FROM products WHERE id=? AND active=1',(pid,)).fetchone() if pid else None
             if not p:abort(409,description='gift_not_configured')
             inv=self.inventory(c,p)
+            if not self.a.DEMO_MODE and not (p['stock_confirmed'] and inv['tracked']):abort(409,description='gift_out_of_stock')
             needed=1000+sum(i['quantity_milli'] for i in items if i['id']==pid)
             if inv['tracked'] and inv['quantity_milli']<needed:abort(409,description='gift_out_of_stock')
             items.append({'id':pid,'title':p['title']+' · подарок','quantity':1,'quantity_milli':1000,'unit_price':0,'line_total':0,'unit':p['unit'],'reserved_milli':1000 if inv['tracked'] else 0,'gift':True})
@@ -163,11 +178,22 @@ class Store:
         max_points=min(max(0,self.bonus_balance(c,guest)),max(0,subtotal-discount)*rules['bonus_spend_percent']//100) if rules['loyalty_enabled'] else 0
         if points<0 or points>max_points:abort(409,description='bonus_limit_exceeded')
         total=max(0,subtotal-discount-points+fee)
-        earned=max(0,subtotal-discount-points)*rules['cashback_percent']//100 if rules['loyalty_enabled'] else 0
+        earned=0
         return {'items':items,'subtotal_rub':subtotal,'discount_rub':discount,'delivery_rub':fee,'total_rub':total,
+                'estimated':any(order_desk.weighted(i) for i in items),
+                'weight_policy':{k:promo[k] for k in ('discount_type','discount_value','min_order')} if promo else {},
                 'promo_valid':bool(promo or reward_id),'reward_spin_id':reward_id,'promo_message':message,'promo_code':code if promo else '',
                 'bonus_spent':points,'bonus_available':max(0,self.bonus_balance(c,guest)),'bonus_max':max_points,'bonus_earned':earned,
                 'delivery_status':'fixed','delivery_finalized':True,'rules':rules}
+
+    def quote_snapshot(self, data, q, guest):
+        return [guest, data.get('delivery_mode','pickup'), data.get('payment_method','on_receipt'),
+                [(i['id'],i['quantity_milli'],i['unit_price'],bool(i.get('gift'))) for i in q['items']],
+                q['subtotal_rub'],q['delivery_rub'],q['discount_rub'],q['bonus_spent'],q['total_rub'],
+                str(data.get('promo_code','')).strip().upper(),q['reward_spin_id']]
+
+    def quote_signer(self):
+        return URLSafeTimedSerializer(self.app.secret_key,salt='rakovar-store-quote-v1')
 
     def bonus(self,c,guest,delta,reason,reference):
         if c.execute('SELECT 1 FROM shop_bonus_ledger WHERE reference=?',(reference,)).fetchone():return False
@@ -189,10 +215,12 @@ class Store:
             earned=int(json.loads(detail['rules_json']).get('bonus_earned',0))
             if earned and self.bonus(c,guest,earned,'Бонусы за заказ '+oid,'earn:'+oid):
                 c.execute('UPDATE shop_order_details SET bonus_earned=? WHERE order_id=?',(earned,oid))
-        if status=='cancelled' and not detail['inventory_released']:
+        if status in ('cancelled','refunded') and not detail['inventory_released']:
             restored={}
             for item in json.loads(order['items_json']):
                 if item.get('reserved_milli'):restored[item['id']]=restored.get(item['id'],0)+item['reserved_milli']
+            managed=c.execute('SELECT 1 FROM shop_order_quotes WHERE order_id=?',(oid,)).fetchone()
+            if managed and previous in ('preparing','ready','out_for_delivery','completed'):restored={}
             for pid,milli in restored.items():
                 c.execute('UPDATE shop_inventory SET quantity_milli=quantity_milli+?,updated_at=? WHERE product_id=?',(milli,self.now(),pid))
                 c.execute('INSERT INTO shop_stock_ledger(id,product_id,delta_milli,reason,reference,actor,created_at) VALUES(?,?,?,?,?,?,?)',
@@ -201,9 +229,12 @@ class Store:
             if detail['bonus_earned']:self.bonus(c,guest,-detail['bonus_earned'],'Отмена начисления за заказ','reverse:'+oid)
             if order['promo_code']:c.execute('UPDATE promotions SET uses=CASE WHEN uses>0 THEN uses-1 ELSE 0 END WHERE code=?',(order['promo_code'],))
             c.execute('UPDATE shop_order_details SET inventory_released=1 WHERE order_id=?',(oid,))
+        if status in ('cancelled','refunded'):
+            gift_certificates.restore(c,self,oid)
+        club_pearls.order_event(c,self,order,status)
         reward_id=json.loads(detail['rules_json']).get('reward_spin_id')
-        if reward_id is not None and status in ('completed','cancelled'):
-            c.execute('UPDATE spins SET status=? WHERE id=?',('unclaimed' if status=='cancelled' else 'claimed',reward_id))
+        if reward_id is not None and status in ('completed','cancelled','refunded'):
+            c.execute('UPDATE spins SET status=? WHERE id=?',('unclaimed' if status!='completed' else 'claimed',reward_id))
         self.notice(c,guest,oid,'customer','order_status','Заказ '+oid,STATUS.get(status,status))
         self.notice(c,'',oid,'staff','order_status','Обновлён заказ '+oid,STATUS.get(status,status))
 
@@ -248,6 +279,15 @@ class Store:
                 return fn(**kwargs)
             wrapped.__name__=endpoint
             app.add_url_rule(path,endpoint,a.admin_required(wrapped) if permission else wrapped,methods=list(methods))
+
+        order_desk.register(self,route)
+        club_pearls.register(self,route)
+        marina.register(self,route)
+        max_link.register(self,route)
+        payment_sandbox.register(self,route)
+        courier_work.register(self,route)
+        mail_center.register(self,route)
+        gift_certificates.register(self,route)
 
         @app.get('/media/<asset_id>')
         def store_media_public(asset_id):
@@ -298,6 +338,15 @@ class Store:
             with self.db() as c:return jsonify(products=self.catalog(c),settings=self.settings(c))
         route('/api/store/catalog','store_catalog',catalog)
 
+        def recommendations():
+            ids=request.get_json().get('ids')
+            if not isinstance(ids,list) or len(ids)>30 or any(not isinstance(pid,str) or not 1<=len(pid)<=100 for pid in ids):
+                abort(400,description='invalid_cart')
+            if a.rate_limited('cart_advice',90):abort(429)
+            with self.db() as c:
+                return jsonify(items=cart_advice.recommendations(c,self,ids,self.settings(c)))
+        route('/api/store/recommendations','store_recommendations',recommendations,('POST',))
+
         def promotions():
             with self.db() as c:
                 rows=[dict(r) for r in c.execute('SELECT * FROM promotions WHERE active=1 ORDER BY code')]
@@ -312,7 +361,7 @@ class Store:
                 orders=self.private_orders(c,guest);ledger=[dict(r) for r in c.execute('SELECT delta,reason,created_at FROM shop_bonus_ledger WHERE guest_id=? ORDER BY created_at DESC LIMIT 100',(guest,))]
                 prizes=[dict(r) for r in c.execute('SELECT prize_title,redemption_code,status,created_at FROM spins WHERE guest_id=? ORDER BY created_at DESC LIMIT 50',(guest,))]
                 notices=[dict(r) for r in c.execute("SELECT * FROM shop_notifications WHERE audience='customer' AND guest_id=? ORDER BY created_at DESC LIMIT 50",(guest,))]
-                return jsonify(guest_id=guest,authenticated=authenticated,csrf_token=a.csrf_token(),profile=details,favorites=json.loads(p['favorites_json']),balance=self.bonus_balance(c,guest),tickets=v['tickets'],orders=orders,ledger=ledger,prizes=prizes,notifications=notices,settings=self.settings(c))
+                return jsonify(guest_id=guest,authenticated=authenticated,csrf_token=a.csrf_token(),profile=details,favorites=json.loads(p['favorites_json']),balance=self.bonus_balance(c,guest),club=club_pearls.account(c,self,guest),tickets=v['tickets'],orders=orders,ledger=ledger,prizes=prizes,notifications=notices,settings=self.settings(c))
         route('/api/store/profile','store_profile',profile)
 
         def save_profile():
@@ -370,7 +419,10 @@ class Store:
 
         def quote():
             guest,_=self.identity()
-            with self.db() as c:return jsonify(self.quote(c,request.get_json(),guest))
+            data=request.get_json()
+            with self.db() as c:
+                q=self.quote(c,data,guest)
+                return jsonify(**q,quote_token=self.quote_signer().dumps(self.quote_snapshot(data,q,guest)))
         route('/api/store/quote','store_quote',quote,('POST',))
 
         def order():
@@ -380,13 +432,22 @@ class Store:
             if not 2<=len(name)<=80 or not re.fullmatch(r'[+0-9 ()-]{6,32}',phone) or len(address)>500 or len(comment)>1000 or data.get('consent') is not True:abort(400,description='invalid_checkout')
             if data.get('delivery_mode')=='delivery' and len(address)<8:abort(400,description='address_required')
             payment=data.get('payment_method','on_receipt')
-            if payment not in ('on_receipt','cash','card_on_receipt'):abort(400,description='unsupported_payment_method')
+            if payment not in ('on_receipt','cash','card_on_receipt') and not (payment=='yookassa_test' and payment_sandbox.configuration(self)):
+                abort(400,description='unsupported_payment_method')
             with self.db() as c:
-                receipt,replay=request_receipt(c,guest,'store_order',data)
+                receipt,replay=request_receipt(c,guest,'store_order',{k:v for k,v in data.items() if k!='quote_token'})
                 if replay:return jsonify(replay[0]),replay[1]
                 p=self.ensure_profile(c,guest)
                 if p['blocked']:abort(403,description='customer_blocked')
                 q=self.quote(c,data,guest)
+                submitted=data.get('quote_token')
+                if submitted is not None:
+                    try:
+                        if not isinstance(submitted,str) or len(submitted)>4096:raise BadSignature('quote')
+                        snapshot=self.quote_signer().loads(submitted,max_age=600)
+                    except BadSignature:abort(409,description='quote_changed')
+                    expected=json.loads(json.dumps(self.quote_snapshot(data,q,guest),ensure_ascii=False))
+                    if snapshot!=expected:abort(409,description='quote_changed')
                 if not q['rules']['accepting_orders']:abort(409,description='store_temporarily_closed')
                 if data.get('promo_code') and not q['promo_valid']:abort(409,description='promotion_not_available')
                 oid='RK-'+secrets.token_hex(5).upper();now=self.now()
@@ -404,13 +465,17 @@ class Store:
                                   (secrets.token_hex(16),item['id'],-item['quantity_milli'],'Резерв заказа','reserve:'+oid,'customer',now))
                 c.execute('INSERT INTO orders(id,created_at,customer_label,contact_label,delivery_mode,address_label,items_json,subtotal_rub,discount_rub,delivery_rub,total_rub,promo_code,status,is_demo,guest_id,source_channel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                           (oid,now,'Покупатель','ЗАШИФРОВАНО',data.get('delivery_mode','pickup'),'ЗАШИФРОВАНО',json.dumps(q['items'],ensure_ascii=False),q['subtotal_rub'],q['discount_rub']+q['bonus_spent'],q['delivery_rub'],q['total_rub'],q['promo_code'],'received',0,guest,'store'))
+                initial='awaiting_weight' if q['estimated'] else 'received'
+                if q['estimated']:c.execute('UPDATE orders SET status=? WHERE id=?',(initial,oid))
                 private={'name':name,'phone':phone,'address':address,'comment':comment}
                 c.execute('INSERT INTO shop_order_details(order_id,ciphertext,payment_method,bonus_spent,rules_json) VALUES(?,?,?,?,?)',(oid,self.encrypt(private),payment,q['bonus_spent'],json.dumps({'bonus_earned':q['bonus_earned'],'cashback_percent':q['rules']['cashback_percent'],'reward_spin_id':q['reward_spin_id']})))
+                order_desk.record(c,self,oid,q)
+                club_pearls.plan(c,self,oid,q['rules']['pearls'])
                 if q['bonus_spent']:self.bonus(c,guest,-q['bonus_spent'],'Списание в заказе '+oid,'spend:'+oid)
                 if q['promo_code']:
                     changed=c.execute('UPDATE promotions SET uses=uses+1 WHERE code=? AND active=1 AND (max_uses=0 OR uses<max_uses)',(q['promo_code'],))
                     if changed.rowcount!=1:abort(409,description='promotion_exhausted')
-                c.execute('INSERT INTO order_status_history(id,order_id,previous_status,new_status,actor,created_at) VALUES(?,?,?,?,?,?)',(secrets.token_hex(16),oid,'','received','customer',now))
+                c.execute('INSERT INTO order_status_history(id,order_id,previous_status,new_status,actor,created_at) VALUES(?,?,?,?,?,?)',(secrets.token_hex(16),oid,'',initial,'customer',now))
                 self.notice(c,guest,oid,'customer','new_order','Заказ '+oid,'Получен. Ожидает подтверждения оператором.')
                 self.notice(c,'',oid,'staff','new_order','Новый заказ '+oid,str(q['total_rub'])+' ₽ · '+str(len(q['items']))+' позиций')
                 for provider in q['rules']['notification_channels']:
@@ -418,7 +483,7 @@ class Store:
                 if data.get('save_profile'):
                     details=self.decrypt(p['ciphertext']);details.update(name=name,phone=phone,address=address)
                     c.execute('UPDATE shop_profiles SET ciphertext=?,updated_at=? WHERE guest_id=?',(self.encrypt(details),now,guest))
-                result={'status':'order_created','order_id':oid,'total_rub':q['total_rub'],'bonus_earned':q['bonus_earned'],'message':'Заказ получен. Его состав и время получения подтвердит оператор. Оплата при получении.'}
+                result={'status':'order_created','order_id':oid,'total_rub':q['total_rub'],'bonus_earned':q['bonus_earned'],'estimated':q['estimated'],'message':'Заказ принят на взвешивание. Точный вес и сумму мы отправим на согласование.' if q['estimated'] else 'Заказ получен. Его состав и время получения подтвердит оператор. Оплата при получении.'}
                 save_receipt(c,guest,'store_order',receipt,result,201,now)
                 a.event(c,'order_created',guest,{'order_id':oid,'total_rub':q['total_rub']})
             self.flush_notifications()
@@ -435,8 +500,18 @@ class Store:
             with self.db() as c:
                 config=self.settings(c)
                 for key,value in d.items():
-                    if key in ('accepting_orders','loyalty_enabled','builder_enabled','contests_visible'):
+                    if key in ('accepting_orders','loyalty_enabled','builder_enabled','contests_visible','manual_transfer_enabled'):
                         if not isinstance(value,bool):abort(400)
+                    elif key=='cart_advice_mode':
+                        if value not in ('auto','editorial','off'):abort(400)
+                    elif key=='cart_advice_products':
+                        if not isinstance(value,list) or len(value)>15 or any(not isinstance(i,str) or not 1<=len(i)<=100 for i in value) or len(value)!=len(set(value)):abort(400)
+                        if any(not c.execute('SELECT 1 FROM products WHERE id=? AND active=1 AND price>0 AND price_on_request=0',(i,)).fetchone() for i in value):abort(400,description='cart_advice_product_unavailable')
+                    elif key=='pearls':
+                        if not isinstance(value,dict) or set(value)!={'enabled','rate','first_bonus','version'} or type(value['enabled']) is not bool or type(value['rate']) is not int or not 0<=value['rate']<=100 or type(value['first_bonus']) is not int or not 0<=value['first_bonus']<=2000:abort(400,description='invalid_pearl_terms')
+                        if type(value['version']) is not int or value['version']!=config['pearls']['version']:abort(409,description='stale_pearl_terms')
+                        if value['enabled'] and not a.DEMO_MODE and not club_pearls.live_allowed():abort(409,description='live_campaign_locked')
+                        if value!=config['pearls']:value={**value,'version':value['version']+1}
                     elif key=='notification_channels':
                         if not isinstance(value,list) or len(value)>2 or any(x not in ('max','telegram') for x in value):abort(400)
                     elif key=='gift_mappings':
@@ -448,6 +523,7 @@ class Store:
                     else:
                         if not isinstance(value,int) or isinstance(value,bool) or value<0 or value>100000:abort(400)
                         if key in ('cashback_percent','bonus_spend_percent') and value>50:abort(400)
+                        if key=='cashback_percent' and value:abort(400,description='new_rewards_use_pearls')
                         if key=='welcome_bonus' and value!=0:abort(400,description='verified_identity_required_for_welcome_bonus')
                         if key=='catalog_page_size' and not 6<=value<=100:abort(400)
                     config[key]=value
@@ -535,6 +611,11 @@ class Store:
             with self.db() as c:
                 order=c.execute("SELECT o.* FROM orders o JOIN shop_order_details d ON d.order_id=o.id WHERE o.id=? AND o.is_demo=0",(order_id,)).fetchone()
                 if not order:abort(404)
+                calculation=order_desk.latest(c,order_id)
+                if calculation:
+                    draft=order_desk.calculate(c,self,order_desk.get_order(c,order_id),data)
+                    draft['subtotal_rub']=(draft['subtotal_minor']+50)//100
+                    return jsonify(order_id=order_id,preview_only=True,**draft)
                 if order['status'] not in ('received','confirmed'):abort(409,description='order_not_revisable')
                 try:
                     result=revise_items(json.loads(order['items_json']),data.get('quantities_milli'))

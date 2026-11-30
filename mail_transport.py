@@ -15,6 +15,7 @@ class MailConfig:
     password: str = field(repr=False)
     sender: str
     port: int = 465
+    tls_mode: str | None = None
 
     @classmethod
     def from_env(cls):
@@ -26,6 +27,7 @@ class MailConfig:
             password=os.environ["RAKOVAR_MAIL_PASSWORD"],
             sender=os.environ["RAKOVAR_MAIL_SENDER"],
             port=int(os.getenv("RAKOVAR_MAIL_PORT", "465")),
+            tls_mode=os.getenv("RAKOVAR_MAIL_TLS_MODE") or None,
         )
         config.validate()
         return config
@@ -33,7 +35,8 @@ class MailConfig:
     def validate(self):
         if not all((self.host, self.username, self.password, self.sender)):
             raise ValueError("mail_config_incomplete")
-        if self.port not in (465, 587):
+        if (type(self.port) is not int or not 1<=self.port<=65535 or
+                (self.tls_mode is None and self.port not in (465,587)) or self.tls_mode not in (None,'implicit','starttls')):
             raise ValueError("mail_port_not_supported")
         _address(self.sender)
 
@@ -76,12 +79,13 @@ def submit(config, message):
         raise ValueError("invalid_envelope")
     recipient = _address(str(recipients[0]))
     context = ssl.create_default_context()
-    if config.port == 465:
+    starttls=config.tls_mode=='starttls' if config.tls_mode else config.port==587
+    if not starttls:
         connection = smtplib.SMTP_SSL(config.host, config.port, timeout=10, context=context)
     else:
         connection = smtplib.SMTP(config.host, config.port, timeout=10)
     with connection as client:
-        if config.port == 587:
+        if starttls:
             client.ehlo()
             client.starttls(context=context)
             client.ehlo()

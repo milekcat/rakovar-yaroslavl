@@ -1,8 +1,12 @@
 """Pure order revision calculation; no database or payment side effects."""
-from decimal import Decimal, InvalidOperation
 
 class RevisionError(ValueError):
     pass
+
+def is_weight_unit(unit):
+    words = str(unit).lower().strip().removeprefix('за ').strip().rstrip('.')
+    return words in ('кг','kg','килограмм')
+
 
 def revise_items(items, quantities):
     """Use original price snapshots; quantities are integer thousandths of a unit.
@@ -21,7 +25,7 @@ def revise_items(items, quantities):
             if pid in seen:
                 raise RevisionError("duplicate_item")
             seen.add(pid)
-            if str(item.get("unit", "")).strip().lower() not in ("кг", "kg", "килограмм"):
+            if not is_weight_unit(item.get("unit")):
                 raise RevisionError("not_weight_item")
             value = quantities[pid]
             if type(value) is not int or not 1 <= value <= 50000:

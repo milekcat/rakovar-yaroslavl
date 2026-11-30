@@ -15,3 +15,19 @@ body.rakovar-visual{--bg:#17110f;--panel:#261c17;--panel2:#30231c;--muted:#d0c1a
 }
 @media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.rakovar-visual .btn:hover{transform:translateY(-2px)}.rakovar-visual .category-tile:hover,.rakovar-visual .product-card:hover{transform:translateY(-3px)}}
 @media(prefers-reduced-motion:reduce){html:has(.rakovar-visual){scroll-behavior:auto!important}.rakovar-visual *, .rakovar-visual *::before,.rakovar-visual *::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+@media(max-width:1120px){
+ .rakovar-visual .site-header{gap:10px;min-width:0}
+ .rakovar-visual .main-nav{display:none;position:absolute;inset:100% 0 auto;flex-direction:column;align-items:stretch;padding:9px max(14px,env(safe-area-inset-right));gap:0;max-height:65dvh;overflow:auto;background:#231a15}
+ .rakovar-visual .main-nav.open{display:flex}
+ .rakovar-visual .main-nav a{display:flex;align-items:center;min-height:44px;padding:4px 10px;font-size:14px}
+ .rakovar-visual .mobile-menu{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}
+ .rakovar-visual .header-actions{gap:8px}
+}
+@media(max-width:540px){
+ .rakovar-visual .site-header{padding-inline:12px;flex-wrap:wrap;justify-content:space-between}
+ .rakovar-visual .site-header .brand{flex:1 1 100%;min-width:0;max-width:100%}
+ .rakovar-visual .brand small{white-space:normal}
+ .rakovar-visual .header-actions{width:100%;justify-content:space-between;gap:6px}
+ .rakovar-visual .customer-account-link,.rakovar-visual .cart-open{min-height:44px;padding-inline:9px;font-size:12px}
+}

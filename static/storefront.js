@@ -34,7 +34,7 @@
     try { data = await res.json(); }
     catch { const error = new Error('Не удалось подтвердить результат. Повторите с теми же данными.'); error.status = res.status; error.retryable = true; throw error; }
     if (!res.ok) {
-      const messages={invalid_checkout:'Проверьте имя, телефон и согласие на обработку заказа.',address_required:'Укажите полный адрес доставки.',invalid_quantity_step:'Выберите количество с допустимым шагом.',store_temporarily_closed:'Приём заказов временно приостановлен.',reward_already_used:'Этот подарочный код уже применён к заказу.',promotion_not_available:'Промокод недоступен. Проверьте его условия или удалите код.',delivery_reward_requires_delivery:'Подарок действует для доставки. Выберите доставку или уберите код.',gift_out_of_stock:'Подарок закончился. Уберите код или выберите другое предложение.',gift_not_configured:'Подарок временно недоступен. Уберите код для оформления.',csrf_failed:'Сессия устарела. Обновите страницу.',insufficient_stock:'Остаток изменился. Уменьшите количество.'};
+      const messages={quote_changed:'Цена или условия изменились. Проверьте обновлённую корзину.',invalid_checkout:'Проверьте имя, телефон и согласие на обработку заказа.',address_required:'Укажите полный адрес доставки.',invalid_quantity_step:'Выберите количество с допустимым шагом.',store_temporarily_closed:'Приём заказов временно приостановлен.',reward_already_used:'Этот подарочный код уже применён к заказу.',promotion_not_available:'Промокод недоступен. Проверьте его условия или удалите код.',delivery_reward_requires_delivery:'Подарок действует для доставки. Выберите доставку или уберите код.',gift_out_of_stock:'Подарок закончился. Уберите код или выберите другое предложение.',gift_not_configured:'Подарок временно недоступен. Уберите код для оформления.',csrf_failed:'Сессия устарела. Обновите страницу.',insufficient_stock:'Остаток изменился. Уменьшите количество.'};
       const error = new Error(messages[data?.error] || data?.message || data?.error || `Ошибка ${res.status}`);
       error.status = res.status; error.code = data?.error;
       error.retryable = res.status >= 500 || res.status === 429 || data?.error === 'idempotency_in_progress';
@@ -46,7 +46,8 @@
   async function sendOnce(operation, url, payload, validate) {
     const requests = operation === 'spin' ? spinRequests : orderRequests;
     const scope = requestScope(operation);
-    const pending = await requests.prepare(scope, payload);
+    const {quote_token: ignoredQuoteToken, ...identity}=payload;
+    const pending = await requests.prepare(scope, identity);
     try {
       const result = await api(url, { method: 'POST', headers: { 'Idempotency-Key': pending.key }, body: JSON.stringify(payload) });
       if (!validate(result)) { const error = new Error('Не удалось подтвердить результат. Повторите с теми же данными.'); error.retryable = true; throw error; }
@@ -89,10 +90,10 @@
     if (modalReturnFocus?.isConnected) modalReturnFocus.focus();
   }
   function openCart() {
-    cartReturnFocus = document.activeElement; $('#cartBackdrop').hidden = false; syncBackgroundAccess(); $('#cartClose').focus();
+    cartReturnFocus = document.activeElement; $('#cartBackdrop').hidden = false; syncBackgroundAccess(); $('#cartClose').focus(); refreshRecommendations(cartItems());
   }
   function closeCart() {
-    $('#cartBackdrop').hidden = true; syncBackgroundAccess();
+    $('#cartBackdrop').hidden = true; refreshRecommendations([]); syncBackgroundAccess();
     if (cartReturnFocus?.isConnected) cartReturnFocus.focus();
   }
 
@@ -164,24 +165,44 @@
     if (next > p.stock) { toast('Такое количество сейчас недоступно. Уточните у администратора.'); return; }
     state.cart[id] = next; saveCart(); updateCart(); track('add_to_cart', { product_id:id, quantity:qty }); toast('Добавлено в корзину');
   }
+  let adviceKey='', adviceRevision=0;
+  async function refreshRecommendations(items) {
+    const root=$('#cartUpsell'), ids=items.map(item=>item.id), key=JSON.stringify(ids);
+    if (!ids.length || $('#cartBackdrop').hidden || !state.csrf){
+      adviceKey='';adviceRevision++;root.replaceChildren();return;
+    }
+    if (key===adviceKey)return;
+    adviceKey=key;const request=++adviceRevision;root.replaceChildren();
+    try {
+      const response=await api('/api/store/recommendations',{method:'POST',body:JSON.stringify({ids})});
+      if (request!==adviceRevision||$('#cartBackdrop').hidden)return;
+      const cards=response.items.flatMap(row=>{
+        const p=productById(row.id);
+        if(!p||state.cart[p.id])return [];
+        return [`<div class="cart-upsell-item"><img src="${esc(window.RakovarStudio.image(p))}" alt=""><small>${esc(row.reason)}</small><b>${esc(p.title)}</b><span>${money(p.price)} · ${esc(p.unit)}</span><button type="button" aria-label="Добавить ${esc(p.title)}" data-upsell="${esc(p.id)}">Добавить</button></div>`];
+      });
+      if(cards.length)root.innerHTML='<h4>Дополнить заказ</h4><div class="cart-upsell-grid">'+cards.join('')+'</div>';
+      root.querySelectorAll('[data-upsell]').forEach(b=>b.onclick=()=>addToCart(b.dataset.upsell));
+    } catch {if(request===adviceRevision)adviceKey='';}
+  }
   function updateCart() {
     const items=cartItems();$('#cartCount').textContent=cartCount();
     $('#cartItems').innerHTML=items.length?items.map(({id,quantity})=>{const p=productById(id);return `<div class="cart-line"><img class="cart-photo" src="${esc(window.RakovarStudio.image(p))}" alt="${esc(p.title)}"><div class="cart-product-copy"><b>${esc(p.title)}</b><small>${money(p.price)} · ${esc(p.unit)} · ${money(Math.round(p.price*quantity))}</small><button type="button" class="cart-remove" data-remove-cart="${esc(id)}">Убрать</button></div><div class="qty-control"><button type="button" data-dec="${esc(id)}" aria-label="Уменьшить ${esc(p.title)}">−</button><b>${quantity}</b><button type="button" data-inc="${esc(id)}" aria-label="Увеличить ${esc(p.title)}">+</button></div></div>`;}).join(''):'<div class="empty-state">Корзина пока пуста. Выберите что-нибудь вкусное.</div>';
     $$('[data-dec]').forEach(b=>b.onclick=()=>changeQty(b.dataset.dec,-1));$$('[data-inc]').forEach(b=>b.onclick=()=>changeQty(b.dataset.inc,1));$$('[data-remove-cart]').forEach(b=>b.onclick=()=>{delete state.cart[b.dataset.removeCart];saveCart();updateCart();});
-    const sauces=state.products.filter(p=>p.category==='Соусы'&&!state.cart[p.id]&&p.stock>0).slice(0,3);$('#cartUpsell').innerHTML=items.length&&sauces.length?'<h4>Дополнить вечер</h4><div class="cart-upsell-grid">'+sauces.map(p=>`<div class="cart-upsell-item"><img src="${esc(window.RakovarStudio.image(p))}" alt="${esc(p.title)}"><b>${esc(p.title)}</b><span>${money(p.price)}</span><button type="button" data-upsell="${esc(p.id)}">Добавить +</button></div>`).join('')+'</div>':'';$$('[data-upsell]').forEach(b=>b.onclick=()=>addToCart(b.dataset.upsell));
+    refreshRecommendations(items);
     $('#deliveryAddressGroup').hidden=state.delivery!=='delivery';$('#customerAddress').required=state.delivery==='delivery';
     quoteCart();
   }
   function changeQty(id,direction){const p=productById(id);if(!p)return;const next=Math.round(((state.cart[id]||0)+direction*(p.quantity_step||1))*1000)/1000;if(next<=0)delete state.cart[id];else if(next<=p.stock)state.cart[id]=next;else toast('Доступное количество ограничено.');saveCart();updateCart();}
   async function quoteCart(){
     const version=(state.quoteVersion||0)+1;state.quoteVersion=version;const items=cartItems();const submit=$('#checkoutForm button[type="submit"]');submit.disabled=true;state.quote=null;$('#deliveryProgress').textContent='';$('#quoteStatus').textContent=items.length?'Пересчитываем стоимость…':'';
-    if(!items.length){$('#subtotal').textContent=money(0);$('#discount').textContent=money(0);$('#deliveryCost').textContent=money(0);$('#total').textContent=money(0);$('#cartGiftPreview').textContent='';return;}
+    if(!items.length){$('#weightEstimate').hidden=true;$('#cartTotalLabel').textContent='Итого';$('#subtotal').textContent=money(0);$('#discount').textContent=money(0);$('#deliveryCost').textContent=money(0);$('#total').textContent=money(0);$('#cartGiftPreview').textContent='';return;}
     try{
-      const q=await api('/api/store/quote',{method:'POST',body:JSON.stringify({items,promo_code:state.promo,delivery_mode:state.delivery,bonus_spend:Number($('#bonusSpend').value)||0})});if(version!==state.quoteVersion)return;
-      state.quote=q;$('#quoteStatus').textContent='Стоимость рассчитана по текущему меню.';const threshold=Number(q.rules?.free_delivery_from);const remaining=threshold-Number(q.subtotal_rub);$('#deliveryProgress').textContent=state.delivery==='delivery'&&threshold>0?(remaining>0?'До порога бесплатной доставки: '+money(remaining):'Порог бесплатной доставки достигнут.') : '';$('#cartGiftPreview').innerHTML=q.items.filter(i=>i.gift).map(i=>`<div class="bonus-checkout"><b>Подарок: ${esc(i.title)}</b><small>Добавлен бесплатно по вашему коду</small></div>`).join('');$('#subtotal').textContent=money(q.subtotal_rub);$('#discount').textContent='−'+money(q.discount_rub+q.bonus_spent);$('#deliveryCost').textContent=money(q.delivery_rub);$('#total').textContent=money(q.total_rub);$('#bonusSpend').max=q.bonus_max;
-      $('#bonusCheckoutHint').textContent=`На счёте ${q.bonus_available} баллов. Для этого заказа доступно ${q.bonus_max}. Вернём ${q.bonus_earned} после подтверждения оплаты.`;
+      const q=await api('/api/store/quote',{method:'POST',body:JSON.stringify({items,promo_code:state.promo,delivery_mode:state.delivery,payment_method:$('#customerPayment').value,bonus_spend:Number($('#bonusSpend').value)||0})});if(version!==state.quoteVersion)return;
+      state.quote=q;$('#weightEstimate').hidden=!q.estimated;$('#cartTotalLabel').textContent=q.estimated?'Предварительно':'Итого';$('#quoteStatus').textContent=q.estimated?'Подтвердите итог после взвешивания.':'Стоимость рассчитана по текущему меню.';const threshold=Number(q.rules?.free_delivery_from);const remaining=threshold-Number(q.subtotal_rub);$('#deliveryProgress').textContent=state.delivery==='delivery'&&threshold>0?(remaining>0?'До порога бесплатной доставки: '+money(remaining):'Порог бесплатной доставки достигнут.') : '';$('#cartGiftPreview').innerHTML=q.items.filter(i=>i.gift).map(i=>`<div class="bonus-checkout"><b>Подарок: ${esc(i.title)}</b><small>Добавлен бесплатно по вашему коду</small></div>`).join('');$('#subtotal').textContent=money(q.subtotal_rub);$('#discount').textContent='−'+money(q.discount_rub+q.bonus_spent);$('#deliveryCost').textContent=money(q.delivery_rub);$('#total').textContent=money(q.total_rub);$('#bonusSpend').max=q.bonus_max;
+      $('#bonusCheckoutHint').textContent=`Прежний бонусный баланс: ${q.bonus_available}. Для этого заказа доступно к списанию ${q.bonus_max}.`;
       $('#promoMessage').textContent=state.promo?(q.promo_valid?'Применён: '+q.promo_message:q.promo_message):'';submit.disabled=state.orderBusy||!state.storeRules?.accepting_orders;
-    }catch(error){if(version!==state.quoteVersion)return;$('#quoteStatus').textContent='Не удалось подтвердить стоимость. Проверьте состав заказа.';const messages={delivery_min_order:'Для доставки нужна сумма от '+money(state.storeRules?.delivery_minimum||0)+'. Добавьте блюда или выберите самовывоз.',bonus_limit_exceeded:'Сумма списания превышает доступные бонусы. Уменьшите её.',insufficient_stock:'Остаток изменился. Уменьшите количество товара.'};$('#promoMessage').textContent=messages[error.code]||error.message;if(orderRequests.read(requestScope('order'))&&!state.orderBusy){submit.disabled=false;$('#checkoutRetry').textContent='Есть неподтверждённая отправка. Повторите исходный запрос или проверьте заказ в кабинете.';}}
+    }catch(error){if(version!==state.quoteVersion)return;$('#quoteStatus').textContent='Не удалось подтвердить стоимость. Проверьте состав заказа.';const messages={quote_changed:'Цена или условия изменились. Проверьте новый расчёт.',delivery_min_order:'Для доставки нужна сумма от '+money(state.storeRules?.delivery_minimum||0)+'. Добавьте блюда или выберите самовывоз.',bonus_limit_exceeded:'Сумма списания превышает доступные бонусы. Уменьшите её.',insufficient_stock:'Остаток изменился. Уменьшите количество товара.'};$('#promoMessage').textContent=messages[error.code]||error.message;if(orderRequests.read(requestScope('order'))&&!state.orderBusy){submit.disabled=false;$('#checkoutRetry').textContent='Есть неподтверждённая отправка. Повторите исходный запрос или проверьте заказ в кабинете.';}}
   }
   function renderOffers(rows){$('#publicPromotions').innerHTML=rows.length?rows.map(p=>`<article class="offer-card"><span class="eyebrow">${p.discount_type==='percent'?p.discount_value+'%':money(p.discount_value)} ДЛЯ ВАС</span><h3>${esc(p.title)}</h3><p>${esc(p.description)}</p><small>От ${money(p.min_order)}${p.ends_at?' · до '+esc(p.ends_at):''}${p.ticket_reward?' · '+p.ticket_reward+' клубный билет':''}</small><div class="offer-code"><b>${esc(p.code)}</b><button type="button" data-offer="${esc(p.code)}">Применить ↗</button></div></article>`).join(''):'<p class="fine-print">Новые предложения появятся здесь. Бонусы за покупки доступны в вашем кабинете.</p>';$$('[data-offer]').forEach(b=>b.onclick=()=>{state.promo=b.dataset.offer;$('#promoCode').value=state.promo;quoteCart();toast('Промокод добавлен к вашему заказу.');});}
   function renderPrizes(prizes) {
@@ -290,6 +311,7 @@
     $$('input[name="delivery"]').forEach(el => el.addEventListener('change', () => { state.delivery=el.value; updateCart(); }));
     $('#bonusSpend').addEventListener('input',()=>quoteCart());
     $('#applyPromo').addEventListener('click', () => { state.promo=$('#promoCode').value.trim().toUpperCase(); quoteCart(); track('promo_applied',{code:state.promo}); });
+    $('#customerPayment').addEventListener('change',quoteCart);
     $('#checkoutForm').addEventListener('submit', async e => {
       e.preventDefault(); if (state.orderBusy) return;
       if (!cartItems().length) return toast('Сначала добавьте товары в корзину.');
@@ -299,9 +321,9 @@
       state.orderBusy = true; btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Сохраняем заказ…';
       $('#checkoutRetry').textContent = '';
       try {
-        const result = await sendOnce('order', '/api/store/orders', { guest_id:state.guestId, items:cartItems(), promo_code:state.promo, delivery_mode:state.delivery, name:$('#customerName').value, phone:$('#customerPhone').value, address:$('#customerAddress').value, comment:$('#customerComment').value, payment_method:$('#customerPayment').value, bonus_spend:Number($('#bonusSpend').value)||0, save_profile:$('#saveCustomerProfile').checked, consent:$('#consent').checked }, data => typeof data?.order_id === 'string' && data.status === 'order_created' && Number.isFinite(data.total_rub));
+        const result = await sendOnce('order', '/api/store/orders', { guest_id:state.guestId, items:cartItems(), quote_token:state.quote?.quote_token, promo_code:state.promo, delivery_mode:state.delivery, name:$('#customerName').value, phone:$('#customerPhone').value, address:$('#customerAddress').value, comment:$('#customerComment').value, payment_method:$('#customerPayment').value, bonus_spend:Number($('#bonusSpend').value)||0, save_profile:$('#saveCustomerProfile').checked, consent:$('#consent').checked }, data => typeof data?.order_id === 'string' && data.status === 'order_created' && Number.isFinite(data.total_rub));
         state.cart={}; saveCart(); closeCart(); form.reset(); state.promo=''; $('#promoCode').value=''; state.delivery = form.querySelector('input[name="delivery"]:checked')?.value || 'delivery'; updateCart();
-        openModal(`<div class="eyebrow">ЗАКАЗ ПОЛУЧЕН</div><h3>Ваш вечер почти готов</h3><p style="font:700 24px var(--serif);color:var(--gold2)">${esc(result.order_id)}</p><p>${esc(result.message)}</p><p>Сумма заказа: <b>${money(result.total_rub)}</b></p><div class="order-success-links"><a class="btn btn-outline" href="/account">Следить за заказом ↗</a></div><button class="btn btn-primary btn-wide" id="orderDone">Вернуться на витрину</button>`);
+        openModal(`<div class="eyebrow">ЗАКАЗ ПОЛУЧЕН</div><h3>Ваш вечер почти готов</h3><p style="font:700 24px var(--serif);color:var(--gold2)">${esc(result.order_id)}</p><p>${esc(result.message)}</p><p>${result.estimated?'Предварительная сумма':'Сумма заказа'} <b>${money(result.total_rub)}</b></p><div class="order-success-links"><a class="btn btn-primary" href="/account/orders/${encodeURIComponent(result.order_id)}">Карточка заказа и чат</a><a class="btn btn-outline" href="/account">Следить за заказом ↗</a></div><button class="btn btn-primary btn-wide" id="orderDone">Вернуться на витрину</button>`);
         $('#orderDone').addEventListener('click',closeModal); toast('Заказ сохранён. Статус доступен в вашем кабинете.');
       } catch (error) {
         const pending = orderRequests.read(requestScope('order'));
@@ -335,7 +357,7 @@
     if (webApp && typeof webApp.initData === 'string' && webApp.initData.length) {
       try {
         const response = await fetch('/api/max/auth', {
-          method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+          method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
           body:JSON.stringify({init_data:webApp.initData})
         });
         const auth = await response.json().catch(() => ({}));
@@ -395,7 +417,7 @@
       $('#wheelStatus').textContent = 'Колесо недоступно до загрузки призового фонда.';
       updateSpinButton();
     }
-    updateCart(); if (state.csrf) track('page_view');
+    updateCart(); if (new URLSearchParams(location.search).get('cart')==='open')openCart(); if (state.csrf) track('page_view');
   }
   document.addEventListener('DOMContentLoaded',init);
 })();

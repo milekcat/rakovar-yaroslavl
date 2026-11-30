@@ -65,15 +65,23 @@ def test_stock_reservation_idempotency_and_cancel_release(shop):
         assert db.execute('SELECT quantity_milli FROM shop_inventory WHERE product_id=?',(p['product_id'],)).fetchone()[0]==2000
         assert db.execute('SELECT COUNT(*) FROM shop_stock_ledger WHERE reference=?',('release:'+oid,)).fetchone()[0]==1
 
-def test_bonus_spend_cashback_and_refund_are_exact_and_snapshot_based(shop):
+def test_preexisting_bonus_promise_and_balance_survive_upgrade(shop):
     c,a,h,g=shop;admin=admin_login(c);ah={'X-CSRF-Token':admin}
     assert c.patch('/api/admin/store/customers/'+g,headers={**ah,'Idempotency-Key':'manual-bonus-credit-123456'},json={'bonus_delta':1000,'reason':'Компенсация покупки'}).status_code==200
     h={'X-CSRF-Token':c.get('/api/store/profile').json['csrf_token']}
     assert order(c,h,bonus_spend=999).status_code==409
     first=order(c,h,bonus_spend=500);assert first.status_code==201
-    assert first.json['total_rub']==3080 and first.json['bonus_earned']==154
+    assert first.json['total_rub']==3080 and first.json['bonus_earned']==0
     oid=first.json['order_id']
-    assert c.put('/api/admin/store/settings',headers=ah,json={'cashback_percent':20}).status_code==200
+    assert c.put('/api/admin/store/settings',headers=ah,json={'cashback_percent':20}).status_code==400
+    # Model a pre-upgrade order which already promised 154 legacy bonus units.
+    with a.connect_db() as db:
+        db.execute('DELETE FROM club_purchase_policy WHERE order_id=?',(oid,))
+        db.execute('DELETE FROM shop_order_invoices WHERE order_id=?',(oid,))
+        db.execute('DELETE FROM shop_order_calculations WHERE order_id=?',(oid,))
+        db.execute('DELETE FROM shop_order_quotes WHERE order_id=?',(oid,))
+        db.execute("UPDATE orders SET status='received' WHERE id=?",(oid,))
+        db.execute('UPDATE shop_order_details SET rules_json=? WHERE order_id=?',(json.dumps({'bonus_earned':154}),oid))
     for _ in range(2):assert c.patch('/api/admin/orders/'+oid,headers=ah,json={'status':'paid'}).status_code==200
     assert c.get('/api/store/profile').json['balance']==654
     c.patch('/api/admin/orders/'+oid,headers=ah,json={'status':'cancelled'})

@@ -1,0 +1,13 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex"><title>Доставка · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><script src="{{ url_for('static',filename='courier.js') }}" defer></script></head>
+<body><header class="bays-header"><a href="/admin">← В управление</a><a href="/courier">Курьер</a></header><main class="bays-wrap"><h1>Назначение доставок</h1>
+{% if not people %}<p>Добавьте активного курьера в разделе «Команда».</p>{% endif %}
+{% for order in orders %}<section class="bays-card"><h2><a href="/api/admin/store/orders/{{ order.id }}/desk">{{ order.id }}</a></h2>
+{% set phases={'assigned':'Назначен','accepted':'Принял задачу','en_route':'В пути','arrived':'У покупателя','delivered':'Вручено'} %}
+<p>{{ phases.get(order.delivery_status,'Курьер ещё не назначен') }}</p>
+{% if people and order.delivery_status not in ('en_route','arrived','delivered') %}
+<form class="form-grid" data-url="/api/admin/delivery/{{ order.id }}/assign">
+<label>Курьер<select name="staff_id">{% for person in people %}<option value="{{ person.id }}" {{ 'selected' if person.id==order.staff_id }}>{{ person.username }}</option>{% endfor %}</select></label><button class="primary">Назначить</button>
+</form>{% endif %}</section>{% else %}<p>Открытых доставок пока нет.</p>{% endfor %}
+<p id="courierStatus" class="action-status" role="status"></p></main></body></html>

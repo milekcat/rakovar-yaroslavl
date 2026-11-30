@@ -1,0 +1,16 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex"><title>Кампании клуба · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><script src="{{ url_for('static',filename='club-pages.js') }}" defer></script></head>
+<body><header class="bays-header"><a href="/admin">← В управление</a><a href="/club">Клуб</a></header><main class="bays-wrap"><h1>Кампании клуба</h1>
+{% if preview %}<p>Проверочный режим. Разрешены только коды с началом TEST-.</p>{% endif %}
+{% if write %}<section class="bays-card"><h2>Создать выдачу по кодам</h2><form class="form-grid" id="campaignForm">
+<label>Название<input name="title" required maxlength="100"></label><label>Условия<textarea name="rules" required maxlength="1200"></textarea></label>
+<label>Фонд<select name="fund"><option value="purchases">Покупательский</option><option value="games">Игровой</option><option value="partner">Партнёрский</option></select></label>
+<label>Первый день и время<input name="starts_at" type="datetime-local" required></label><label>Окончание<input name="ends_at" type="datetime-local" required></label>
+{% for key,label,value,min in [('period_days','Период покупательской активности, дни',90,1),('min_orders','Минимум завершённых оплаченных заказов',1,1),('min_net_minor','Минимальный оборот, копейки',0,0),('per_user','Лимит на покупателя',1,1),('price','Цена в жемчужинах',200,0),('unit_cost_minor','Себестоимость кода, копейки',0,0),('unit_value_minor','Номинал кода, копейки',10000,1),('cost_cap_minor','Бюджет себестоимости, копейки',0,0),('face_cap_minor','Бюджет номинала, копейки',10000,1)] %}
+<label>{{ label }}<input name="{{ key }}" value="{{ value }}" type="number" min="{{ min }}" required></label>{% endfor %}
+<label>Одноразовые коды, по одному на строку<textarea name="codes" required rows="5"></textarea></label>
+<button class="primary">Добавить кампанию</button></form></section>{% endif %}
+<section class="bays-card"><h2>Список кампаний</h2>{% for c in campaigns %}<article class="bays-card"><h3>{{ c.title }}</h3><p>{{ c.starts_at }} — {{ c.ends_at }} · Остаток {{ c.remaining }}</p>
+{% if write and c.enabled %}<button data-club="close" data-id="{{ c.id }}">Остановить новые резервы</button>{% elif not c.enabled %}<p>Выдача новых резервов закрыта</p>{% endif %}</article>{% else %}<p>Кампаний пока нет.</p>{% endfor %}</section>
+<p class="action-status" id="clubStatus" role="status"></p></main></body></html>

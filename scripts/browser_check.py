@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -18,6 +19,7 @@ import shutil
 import socket
 import sqlite3
 import struct
+import sys
 import subprocess
 import tempfile
 import time
@@ -37,7 +39,7 @@ def otp(secret):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app-python", default=str(ROOT / ".venv/bin/python"))
+    parser.add_argument("--app-python", default=sys.executable)
     parser.add_argument("--chromium", default=shutil.which("chromium"))
     parser.add_argument("--output", type=Path, default=ROOT / "docs/qa")
     args = parser.parse_args()
@@ -59,9 +61,12 @@ def main():
                    FLASK_SECRET_KEY=secrets.token_hex(32), INTEGRATION_ENCRYPTION_KEY=secrets.token_hex(32), STAFF_REQUIRE_MFA="false",
                    MAX_BOT_TOKEN="", MAX_ADMIN_USER_ID="", MAX_WEBHOOK_SECRET="", HIDE_STAFF_ENTRY="true")
         with (Path(temporary) / "server.log").open("w+") as log:
-            server = subprocess.Popen([args.app_python, "-m", "gunicorn", "app:app", "--bind",
-                f"127.0.0.1:{port}", "--workers", "1", "--threads", "4", "--timeout", "60"],
-                cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+            if os.name == "nt":
+                server_args = [args.app_python, "-m", "flask", "--app", "app", "run", "--port", str(port)]
+            else:
+                server_args = [args.app_python, "-m", "gunicorn", "app:app", "--bind",
+                               f"127.0.0.1:{port}", "--workers", "1", "--threads", "4", "--timeout", "60"]
+            server = subprocess.Popen(server_args, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 20
                 while True:
@@ -122,7 +127,7 @@ def main():
                     expect(page.locator("#prizeModalOk")).to_be_visible()
                     assert len(sent_keys) == 2 and sent_keys[0] and sent_keys[0] == sent_keys[1]
                     assert result["sectors"][result["sector_index"]]["id"] == result["prize"]["id"]
-                    with sqlite3.connect(database) as c:
+                    with closing(sqlite3.connect(database)) as c:
                         assert c.execute("SELECT COUNT(*) FROM spins").fetchone()[0] == 1
                     page.locator("#prizeModalOk").click()
                     page.locator("#club").scroll_into_view_if_needed()
@@ -173,7 +178,7 @@ def main():
                     page.unroute('**/api/store/orders')
                     expect(page.locator("#orderDone")).to_be_visible()
                     page.locator("#orderDone").click()
-                    with sqlite3.connect(database) as c:
+                    with closing(sqlite3.connect(database)) as c:
                         row=c.execute("SELECT contact_label,customer_label,address_label FROM orders WHERE id=?",(order_id,)).fetchone()
                         assert row == ('ЗАШИФРОВАНО','Покупатель','ЗАШИФРОВАНО')
                         private=c.execute('SELECT ciphertext FROM shop_order_details WHERE order_id=?',(order_id,)).fetchone()[0]
@@ -192,12 +197,32 @@ def main():
                     page.locator('[name="password"]').fill(password)
                     page.locator('button[type="submit"]').click()
                     expect(page.locator("#adminNav")).to_be_visible()
+                    desk_url = origin + f"/api/admin/store/orders/{order_id}/desk"
+                    page.goto(desk_url)
+                    revise = page.locator('[data-action="revise"]')
+                    if revise.count():
+                        for field in revise.locator('[data-weight]').all():
+                            field.fill(str(int(field.input_value()) + 5))
+                        revise.locator('[name="reason"]').fill("Synthetic weight check")
+                        with page.expect_response(lambda r: r.url.endswith('/revise') and r.status == 200):
+                            revise.locator('button[type="submit"], .primary').click()
+                        page.goto(origin + f"/account/orders/{order_id}")
+                        with page.expect_response(lambda r: r.url.endswith('/accept') and r.status == 200):
+                            page.locator('[data-action="accept"] button').click()
+                        page.goto(desk_url)
+                    receipt = page.locator('[data-action="receipt"]')
+                    expect(receipt).to_be_visible()
+                    receipt.locator('[name="reference"]').fill("synthetic-browser-receipt")
+                    receipt.locator('[name="confirmed"]').check()
+                    with page.expect_response(lambda r: r.url.endswith('/receipt') and r.status == 200):
+                        receipt.locator('button').click()
+                    page.goto(origin + "/admin")
                     page.locator('[data-tab="orders"]').click()
                     expect(page.locator(f'[data-save-order="{order_id}"]')).to_be_visible()
                     pending_order_refresh = []
                     # Hold each refresh until the UI proves it prevents a second edit.
                     page.route("**/api/admin/orders", lambda route: pending_order_refresh.append(route))
-                    for status in ("paid", "preparing", "cancelled"):
+                    for status in ("preparing", "ready", "completed"):
                         page.locator(f'[data-order-status="{order_id}"]').select_option(status)
                         with page.expect_request(lambda request: request.url.endswith("/api/admin/orders") and request.method == "GET"):
                             with page.expect_response(lambda response: f"/api/admin/orders/{order_id}" in response.url and response.request.method == "PATCH") as saved:
@@ -218,7 +243,7 @@ def main():
                     expect(page.locator("#orderHistoryBody")).to_contain_text("Готовится")
                     page.screenshot(path=str(output / "order-history.png"))
                     page.locator("#closeOrderHistory").click()
-                    checks.append("Manager changes persisted statuses, blocks edits during delayed refresh, reverses tickets and sees order history")
+                    checks.append("Manager changes persisted statuses, blocks overlapping edits and sees order history after recorded payment")
 
                     page.locator('[data-tab="inventory"]').click()
                     stockrow=page.locator('[data-inventory-row="live-crayfish-standart-kg"]')
@@ -236,11 +261,11 @@ def main():
                     expect(page.locator('#customersWorkspace [data-customer]').first).to_be_visible()
                     page.locator('[data-tab="store"]').click()
                     expect(page.locator('#storeOperationsForm')).to_be_visible()
-                    page.locator('#storeOperationsForm [name="cashback_percent"]').fill('7')
+                    page.locator('#storeOperationsForm [name="pearls_rate"]').fill('7')
                     with page.expect_response(lambda response:response.url.endswith('/api/admin/store/settings') and response.request.method=='PUT') as rules:
                         page.locator('#storeOperationsForm button[type="submit"]').click()
                     assert rules.value.status==200
-                    assert context.request.get(origin+'/api/admin/store/settings').json()['cashback_percent']==7
+                    assert context.request.get(origin+'/api/admin/store/settings').json()['pearls']['rate']==7
                     page.locator('[data-tab="promotions"]').click()
                     promotion=page.locator('[data-promotion-edit="WELCOME10"]')
                     promotion.locator('[name="discount_value"]').fill('15')
@@ -250,7 +275,7 @@ def main():
                     page.locator('[data-tab="notifications"]').click()
                     expect(page.locator('#notificationsWorkspace')).to_contain_text(order_id)
                     page.screenshot(path=str(output/'notifications-admin.png'))
-                    checks.append('Staff controls tracked stock, customer profiles, cashback rules, full promotions and order notifications')
+                    checks.append('Staff controls tracked stock, customer profiles, pearl rules, full promotions and order notifications')
 
                     page.locator('[data-tab="integrations"]').click()
                     expect(page.locator('.connection-card')).to_have_count(3)

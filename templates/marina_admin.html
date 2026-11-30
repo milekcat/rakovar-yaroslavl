@@ -1,0 +1,24 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="csrf-token" content="{{ csrf }}"><meta name="robots" content="noindex"><title>Игры · Управление Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><script src="{{ url_for('static',filename='marina-admin.js') }}" defer></script></head>
+<body>
+<header class="bays-header"><a href="/admin">← В управление</a><a href="/games">Игровая бухта</a></header>
+<main class="bays-wrap"><h1>Игры клуба</h1>
+<form id="gamesSettings" class="form-grid">
+  <p>Время указано по Москве. Пустая дата оставляет начало или конец открытым.</p>
+  {% for slug,g in games.items() %}
+  {% set setting=settings.get(slug,{}) %}
+  <section class="bays-card" data-game="{{ slug }}">
+    <h2>{{ g[0] }}</h2>
+    <p>Сейчас {{ 'открыта' if slug in available else 'скрыта' }} · Игроков {{ players.get(slug,0) }} · Пройдено уровней {{ wins.get(slug,0) }}</p>
+    <label class="check"><input type="checkbox" name="shown" value="{{ slug }}" {{ 'checked' if setting.get('shown',1) }}> Публиковать</label>
+    <div class="action-row">
+      <label>Открыть с <input type="datetime-local" name="starts_at" value="{{ setting.get('starts_at','') }}"></label>
+      <label>Закрыть в <input type="datetime-local" name="ends_at" value="{{ setting.get('ends_at','') }}"></label>
+    </div>
+  </section>
+  {% endfor %}
+  <button class="primary" type="submit">Сохранить расписание</button>
+  <p role="status" id="gamesStatus"></p>
+</form>
+</main></body></html>

@@ -1,0 +1,18 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="csrf-token" content="{{ csrf }}"><title>{{ meta[0] }} · Раковаръ</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='bays.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='marina.css') }}">{% if game in ('river','aquarium') %}
+<script src="{{ url_for('static',filename='vendor/phaser-3.90.0/phaser.min.js') }}" defer></script>
+<script src="{{ url_for('static',filename='marina-scenes.js') }}" defer></script>{% endif %}
+<script src="{{ url_for('static',filename='marina.js') }}" defer></script></head>
+<body data-game="{{ game }}"><header class="bays-header"><a href="/games">← Игровая бухта</a><a href="/club">Клуб</a></header>
+<main class="bays-wrap"><h1>{{ meta[0] }}</h1><p class="notice">{{ meta[1] }}</p>
+<form id="start" class="action-row">
+{% if meta[2]>1 %}<label>Участок <select id="level">{% for level in range(1,meta[2]+1) %}<option value="{{ level }}">{{ rules.maps[level-1] if game=='river' else rules.islands[level-1] if game=='match-4' else 'Уровень ' ~ level }}</option>{% endfor %}</select></label>
+{% else %}<input id="level" type="hidden" value="1">{% endif %}
+{% if game in ('match-4','memory') %}<label>Режим <select id="timed"><option value="0">В своём темпе</option><option value="1">150 секунд</option></select></label>{% endif %}
+<button type="submit" class="primary" disabled>Начать</button></form>
+<section id="voyage" class="bays-card" hidden><div class="game-top"><h2 id="objective">Партия</h2><button id="pause" type="button">Пауза</button></div>
+<div class="game-numbers"><b id="score"></b><span id="moves"></span><span id="time"></span></div>
+<p id="hint"></p><div id="before" class="action-row"></div><div id="gameVisual" class="game-visual" hidden aria-label="Игровая сцена"></div><div id="board" aria-label="Игровое поле"></div><div id="after" class="action-row"></div></section>
+<p id="gameMessage" role="status" aria-live="polite"></p>
+</main><script type="application/json" id="rules">{{ rules|tojson }}</script></body></html>

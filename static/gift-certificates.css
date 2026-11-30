@@ -1,0 +1,13 @@
+.gift-nav { flex-wrap: wrap; }
+.gift-nominals { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+.gift-option { display: grid; gap: .55rem; margin: 0; background: #143b35; color: #fff7e6; text-decoration: none; }
+.gift-option strong { color: #ffdfad; font-size: clamp(1.35rem,4.5vw,2.1rem); }
+.gift-option small { text-decoration: underline; }
+.gift-print { color: #1b342d; background: #faf0d9; }
+.gift-print code { display: inline-block; font-size: clamp(.85rem,3.8vw,1.25rem); overflow-wrap: anywhere; }
+.gift-greeting { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gift-wrap .invoice-lines li { flex-wrap: wrap; }
+@media print {
+  .gift-nav,.gift-actions,.gift-wrap>h1 { display: none; }
+  .gift-print { border: 1px solid #1b342d; }
+}
